@@ -26,15 +26,15 @@ Each report has its own full list of limitations.
 
 | Item | What it covers |
 |---|---|
-| `report/01_data_quality` | Missing values, duplicates, odd prices, store openings and closings |
-| `report/02_elasticity` | Mixed-effects models with partial pooling, bootstrapped intervals, robustness checks |
-| `report/03_promotions` | Promotion lift, orders after a cut ends, and the check against the state's lists |
-| `report/04_vodka_tiers_and_places` | Cheap against premium vodka, and differences between areas |
+| [`report/01_data_quality`](https://pct1992-hub.github.io/iowa-liquor-pricing/report/01_data_quality.html) | Missing values, duplicates, odd prices, store openings and closings |
+| [`report/02_elasticity`](https://pct1992-hub.github.io/iowa-liquor-pricing/report/02_elasticity.html) | Mixed-effects models with partial pooling, bootstrapped intervals, robustness checks |
+| [`report/03_promotions`](https://pct1992-hub.github.io/iowa-liquor-pricing/report/03_promotions.html) | Promotion lift, orders after a cut ends, and the check against the state's lists |
+| [`report/04_vodka_tiers_and_places`](https://pct1992-hub.github.io/iowa-liquor-pricing/report/04_vodka_tiers_and_places.html) | Cheap against premium vodka, and differences between areas |
 | `report/modeling_plan.md` | The plan agreed before modeling, with later changes listed |
 | `dashboard/` | Power BI project: price simulator, price/volume/mix breakdown, method page |
 | `R/` | Every script, numbered in run order |
 
-Each report is a `.qmd` source file and a finished `.html` file. GitHub shows the `.html` files as code, so download one and open it in a browser.
+Each report link opens the finished report as a web page. The `.qmd` source files are in `report/`.
 
 ## Open the dashboard
 
