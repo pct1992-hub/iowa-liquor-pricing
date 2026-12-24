@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "SemanticModel",
+    "displayName": "IowaLiquorPricing"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "e25d8475-87f9-4666-9e15-7c2a9d08fde6"
+  }
+}

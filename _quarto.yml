@@ -1,0 +1,17 @@
+project:
+  type: default
+  execute-dir: project
+  render:
+    - report/*.qmd
+
+format:
+  html:
+    toc: true
+    code-fold: true
+    code-summary: "Show the R code"
+    embed-resources: true
+    theme: cosmo
+
+execute:
+  warning: false
+  message: false

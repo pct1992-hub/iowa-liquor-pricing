@@ -1,0 +1,208 @@
+---
+title: "Iowa liquor sales: vodka price tiers and local differences"
+subtitle: "Three follow-up questions, January 2023 to October 2025"
+author: "Peter Thompson"
+date: today
+---
+
+```{r}
+#| label: setup
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(knitr)
+
+t  <- readRDS("data/processed/vodka_tiers.rds")
+p  <- readRDS("data/processed/places.rds")
+two <- function(z) formatC(z, format = "f", digits = 2)
+pct <- function(z, d = 0) paste0(formatC(100 * z, format = "f", digits = d), "%")
+blue <- "#257de0"; gray <- "#8a8f98"
+theme_set(theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), plot.title.position = "plot"))
+
+county <- as_tibble(p$county); zip <- as_tibble(p$zip)
+areas  <- c(Metro = "Metro", Town = "Town", Rural = "Rural")
+store  <- as_tibble(p$store) |>
+  inner_join(select(county, fips = id, area), by = "fips") |>
+  mutate(own_product = grepl("\\(ET\\)|DISTILL", store_name), any_whiskey = whiskey + flavored)
+
+by_county <- store |> group_by(id = fips) |>
+  summarise(stores = n(), across(c(whiskey, flavored, any_whiskey, vodka, tequila, other, total), sum)) |>
+  inner_join(county, by = "id") |>
+  mutate(share = any_whiskey / total, share_plain = whiskey / total, share_flav = flavored / total)
+by_area <- by_county |> group_by(area) |>
+  summarise(counties = n(), across(c(whiskey, flavored, any_whiskey, vodka, tequila, other, total), sum)) |>
+  mutate(across(c(whiskey, flavored, any_whiskey, vodka, tequila, other), ~ .x / total))
+A <- function(a, v) by_area[[v]][by_area$area == a]
+
+# Rural minus metro, resampling whole counties
+gap <- function(d, v) sum(d[[v]][d$area == "Rural"]) / sum(d$total[d$area == "Rural"]) -
+  sum(d[[v]][d$area == "Metro"]) / sum(d$total[d$area == "Metro"])
+set.seed(1)
+gap_ci <- sapply(c("any_whiskey", "whiskey", "flavored"), function(v)
+  quantile(replicate(2000, gap(slice_sample(by_county, n = 99, replace = TRUE), v)), c(.025, .975)))
+G <- function(v) paste0(round(100 * gap(by_county, v), 1), " points (", round(100 * gap_ci[1, v], 1), " to ", round(100 * gap_ci[2, v], 1), ")")
+
+# County characteristics together. Each is in standard deviations.
+m <- by_county |> mutate(across(c(income, median_age, white), ~ as.numeric(scale(.x))),
+                         density = as.numeric(scale(log(density))))
+fit <- function(d, y) coef(lm(reformulate(c("density", "income", "median_age", "white"), y), d))[-1] * 100
+set.seed(2)
+idx <- replicate(2000, sample(99, replace = TRUE), simplify = FALSE)
+coefs <- bind_rows(lapply(c(share = "share", share_plain = "share_plain"), function(y) {
+  b <- sapply(idx, function(i) fit(m[i, ], y))
+  tibble(outcome = y, what = rownames(b), est = fit(m, y), low = apply(b, 1, quantile, .025), high = apply(b, 1, quantile, .975)) }))
+L <- function(a) with(filter(store, area == a), sum(whiskey_liters) / sum(liters))
+D <- function(w) { r <- filter(coefs, outcome == "share", what == w); paste0(round(r$est, 1), " points (", round(r$low, 1), " to ", round(r$high, 1), ")") }
+ci <- function(v) { r <- filter(as_tibble(t$ci), method == "suppliers", variable == v); paste(two(r$low), "to", two(r$high)) }
+```
+
+## Summary
+
+- **Rural Iowa does lean toward whiskey, mostly the flavored kind.** All whiskey is `r pct(A("Rural", "any_whiskey"))` of spirits sales in rural counties and `r pct(A("Metro", "any_whiskey"))` in metro counties. Flavored whiskey accounts for most of that gap.
+- **Population density is the strongest link.** Once density, income and age are taken into account, the share of residents who are white shows no clear link to whiskey's share.
+- **There is no clear evidence that cheap vodka is more price-sensitive than premium vodka.** The estimate points the other way, but it is too uncertain to rely on.
+
+The first two describe places. They do not show who bought the bottles, or why.
+
+## Whiskey in rural and urban Iowa
+
+```{r}
+#| label: fig-area
+#| fig-cap: "Share of all spirits dollars, by type of county."
+#| fig-height: 3.6
+#| fig-alt: "Bar charts of spirits share by county type. Flavored whiskey rises from metro to rural counties, tequila falls, and unflavored whiskey is slightly higher in rural counties."
+by_area |>
+  select(area, `Unflavored whiskey` = whiskey, `Flavored whiskey\nand liqueur` = flavored, Vodka = vodka, Tequila = tequila) |>
+  pivot_longer(-area) |>
+  mutate(name = factor(name, unique(name)), area = factor(area, c("Metro", "Town", "Rural"))) |>
+  ggplot(aes(area, value, fill = area == "Rural")) +
+  geom_col(width = .7) +
+  geom_text(aes(label = pct(value)), vjust = -0.4, size = 3.4, color = "#33373d") +
+  facet_wrap(~name, nrow = 1) +
+  scale_fill_manual(values = c(`TRUE` = blue, `FALSE` = gray), guide = "none") +
+  scale_y_continuous(labels = NULL, expand = expansion(c(0, .12))) +
+  labs(title = "Rural counties buy more flavored whiskey and less tequila", x = NULL, y = NULL) +
+  theme(panel.grid.major = element_blank())
+```
+
+Rural minus metro, with 95% intervals from resampling counties:
+
+- **All whiskey:** `r G("any_whiskey")`
+- **Unflavored only:** `r G("whiskey")`
+- **Flavored only:** `r G("flavored")`
+
+The unflavored gap is small in dollars, and its interval reaches about zero. By volume it is wider: unflavored whiskey is `r pct(L("Rural"))` of liters in rural counties and `r pct(L("Metro"))` in metro counties, which suggests rural counties buy more whiskey but cheaper bottles.
+
+*Metro, town and rural follow the US Department of Agriculture's 2023 codes: metro is 1 to 3, town is 4 to 7, rural is 8 and 9. There are `r A("Metro", "counties")`, `r A("Town", "counties")` and `r A("Rural", "counties")` counties.*
+
+```{r}
+#| label: fig-density
+#| fig-cap: "Each dot is one county. Larger dots have more spirits sales."
+#| fig-height: 4
+#| fig-alt: "Scatter plot of whiskey's share of spirits sales against population density for 99 counties. The share falls as density rises."
+ggplot(by_county, aes(density, share)) +
+  geom_point(aes(size = total), color = blue, alpha = .55) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = "#33373d", linewidth = .6) +
+  scale_x_log10() +
+  scale_y_continuous(labels = scales::percent) +
+  scale_size_area(max_size = 9, guide = "none") +
+  labs(title = "Whiskey's share falls as counties get denser",
+       x = "People per square mile (log scale)", y = "All whiskey, share of spirits dollars")
+```
+
+### What goes with a higher whiskey share
+
+```{r}
+#| label: coefs
+nm <- c(density = "Population density (log)", income = "Median household income",
+        median_age = "Median age", white = "Share of residents who are white, not Hispanic")
+coefs |>
+  mutate(v = paste0(sprintf("%+.1f", est), " (", sprintf("%.1f", low), " to ", sprintf("%.1f", high), ")"),
+         outcome = ifelse(outcome == "share", "All whiskey", "Unflavored only")) |>
+  select(what, outcome, v) |> pivot_wider(names_from = outcome, values_from = v) |>
+  mutate(what = nm[what]) |> rename(`County characteristic` = what) |>
+  kable(align = "lrr")
+```
+
+*Percentage points of spirits dollars for a one standard deviation increase, holding the other three fixed. 99 counties, 95% bootstrap intervals.*
+
+- **Density matters most.** One standard deviation denser goes with `r D("density")` of whiskey share.
+- **The share of residents who are white adds little.** Its estimate is `r D("white")`. Iowa's counties are too similar on this measure, and too tied to density, to separate the two well.
+
+## Stores that stand out
+
+County averages hide individual stores, so this part uses the store's ZIP code. It covers stores with at least $100,000 of spirits purchases, and leaves out `r sum(store$own_product & store$total >= 1e5)` outlets that mainly sell a distillery's own products.
+
+```{r}
+#| label: standouts
+kinds <- c("whiskey", "flavored", "vodka", "tequila", "other")
+big <- store |> filter(total >= 1e5, !own_product) |> mutate(across(all_of(c(kinds, "any_whiskey")), ~ .x / total))
+med <- sapply(kinds, function(k) median(big[[k]]))
+big$far <- rowSums(abs(sweep(as.matrix(big[kinds]), 2, med))) / 2
+big |> arrange(desc(far)) |> slice_head(n = 12) |>
+  transmute(Store = sub(" / .*", "", store_name), City = tools::toTitleCase(tolower(city)),
+            `All whiskey` = pct(any_whiskey), Tequila = pct(tequila), `Other spirits` = pct(other),
+            `Largest category` = tools::toTitleCase(tolower(top_category))) |>
+  kable(align = "llrrrl", caption = "The 12 stores whose mix is furthest from the typical store")
+```
+
+*The typical store buys `r pct(med["whiskey"])` unflavored whiskey, `r pct(med["flavored"])` flavored, `r pct(med["vodka"])` vodka and `r pct(med["tequila"])` tequila.*
+
+- **Most of these stores lean toward agave tequila or imported brandy,** mainly Hennessy cognac, and buy little whiskey.
+- **They are spread across several cities,** from Des Moines and Waterloo to Storm Lake and Kalona. The store's own focus may matter as much as its area.
+
+```{r}
+#| label: zip-table
+big2 <- store |> filter(total >= 1e5, !own_product) |>
+  inner_join(filter(zip, population >= 1000) |> select(zip = id, white), by = "zip") |>
+  mutate(band = cut(white, c(0, .6, .75, .9, 1), labels = c("Under 60%", "60 to 75%", "75 to 90%", "Over 90%")))
+big2 |> group_by(`ZIP residents white, not Hispanic` = band) |>
+  summarise(Stores = n(), `Unflavored whiskey` = pct(sum(whiskey) / sum(total)),
+            `Flavored whiskey` = pct(sum(flavored) / sum(total)), Vodka = pct(sum(vodka) / sum(total)),
+            Tequila = pct(sum(tequila) / sum(total)), Other = pct(sum(other) / sum(total))) |>
+  kable(align = "lrrrrrr")
+```
+
+Stores in more diverse ZIP codes buy relatively more tequila and less whiskey. **This is a difference between areas, not a preference of any group.** More diverse ZIP codes in Iowa are also denser, and this table does not adjust for that. People also shop outside their own ZIP code.
+
+## Cheap and premium vodka
+
+The question: are buyers of cheap vodka more sensitive to price?
+
+```{r}
+#| label: tiers
+ev <- as_tibble(t$evidence)
+tibble(Tier = c("Cheap", "Premium"), `Typical price, per 750 ml` = paste0("$", round(ev$low), " to $", round(ev$high)),
+       Products = ev$products, `Price changes over 2%` = ev$changes,
+       Elasticity = two(t$main[c("cheap_typical", "premium_typical")]),
+       `95% interval` = c(ci("cheap_typical"), ci("premium_typical"))) |>
+  kable(align = "lrrrrr")
+```
+
+**The data cannot say.** Premium vodkas came out more sensitive, by `r two(abs(t$main["difference"]))`, but the interval for the difference runs from `r ci("difference")`, so the true gap could go either way or be zero.
+
+```{r}
+#| label: tier-checks
+as_tibble(t$checks) |>
+  transmute(Version = version, Cheap = two(cheap_typical), Premium = two(premium_typical), Difference = sprintf("%+.2f", difference)) |>
+  kable(align = "lrrr")
+```
+
+- **The answer flips with bottle size.** Premium looks more sensitive among 750 ml bottles and less sensitive among 1.75 L bottles.
+- **Two suppliers dominate.** `r pct(ev$share[1])` of the cheap tier's price variation comes from Phillips, and `r pct(ev$share[2])` of the premium tier's from Pernod Ricard, which makes Absolut.
+
+*Vodkas were split within each bottle size, at the price per liter that divides sales dollars in half. This was set before looking at results. Elasticities are for a typical product, not weighted by sales. Miniatures are left out.*
+
+## Limitations
+
+- **Loyalty to whiskey is untested.** Whiskey may carry a cultural identity in parts of Iowa. A steady preference would not bias the elasticities, because each product is compared with its own usual sales. But loyal buyers may respond less to price, and nothing here measures that.
+- **Places, not people.** Census figures describe everyone in a county or ZIP code, not the store's customers.
+- **Association, not cause.** Income, age, density and store mix all differ between areas. Only four characteristics are considered here.
+- **Store orders, not purchases.** The data records what stores bought from the state.
+- **Dollar shares depend on price.** A county that buys expensive whiskey shows a higher share for the same number of bottles.
+- **Small places are noisy.** Some rural counties have only a few stores, and Census estimates carry their own error, which is not included in the intervals. ZIP codes under 1,000 people are left out of the ZIP table.
+
+## Sources
+
+Sales: State of Iowa, Iowa Data Hub, CC BY 4.0. Demographics: US Census Bureau, American Community Survey 2020 to 2024. Land area: Census Bureau, 2023 Gazetteer. County types: US Department of Agriculture, 2023 Rural-Urban Continuum Codes.

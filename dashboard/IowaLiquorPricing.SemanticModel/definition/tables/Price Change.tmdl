@@ -1,0 +1,28 @@
+/// The price slider, from a 20% cut to a 20% rise.
+table 'Price Change'
+	lineageTag: 61db91f7-1231-4823-874c-165fa8db11c0
+
+	column 'Price change'
+		dataType: double
+		formatString: +0%;-0%;0%
+		lineageTag: d628b82f-e310-44b7-9108-eecf3c0e8889
+		summarizeBy: none
+		sourceColumn: Price change
+
+		extendedProperty ParameterMetadata =
+				{
+				  "version": 0
+				}
+
+		annotation SummarizationSetBy = User
+
+	partition 'Price Change' = m
+		mode: import
+		source =
+				let
+				    Steps = List.Transform({-20..20}, each _ / 100),
+				    AsTable = Table.FromList(Steps, Splitter.SplitByNothing(), {"Price change"}),
+				    Typed = Table.TransformColumnTypes(AsTable, {{"Price change", type number}})
+				in
+				    Typed
+

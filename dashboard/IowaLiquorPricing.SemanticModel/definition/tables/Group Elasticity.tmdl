@@ -1,0 +1,79 @@
+/// One row per spirit group. Only vodka is used in the simulator.
+table 'Group Elasticity'
+	lineageTag: b2954ec6-5224-4ff6-aad9-abd6ccb07a9c
+
+	column 'Spirit group'
+		dataType: string
+		lineageTag: 692a3d3e-a4aa-4aed-8cc8-9dd090191634
+		summarizeBy: none
+		sourceColumn: Spirit group
+
+		annotation SummarizationSetBy = User
+
+	column Elasticity
+		dataType: double
+		formatString: 0.00
+		lineageTag: d9503856-bb18-46b2-9329-6a272f02e153
+		summarizeBy: none
+		sourceColumn: Elasticity
+
+		annotation SummarizationSetBy = User
+
+	column Low
+		dataType: double
+		formatString: 0.00
+		lineageTag: d6bc987f-28b0-440a-ba45-f09b18f2f74d
+		summarizeBy: none
+		sourceColumn: Low
+
+		annotation SummarizationSetBy = User
+
+	column High
+		dataType: double
+		formatString: 0.00
+		lineageTag: d3b71511-cf69-46ae-9251-e7cdf5433640
+		summarizeBy: none
+		sourceColumn: High
+
+		annotation SummarizationSetBy = User
+
+	column 'Largest usual cut'
+		dataType: double
+		formatString: 0%
+		lineageTag: 27681763-addb-4981-8bc7-80c7aa8a91ef
+		summarizeBy: none
+		sourceColumn: Largest usual cut
+
+		annotation SummarizationSetBy = User
+
+	column 'Largest usual rise'
+		dataType: double
+		formatString: 0%
+		lineageTag: e2bfb1fa-e7f8-4fff-b2e9-a9920a3042b6
+		summarizeBy: none
+		sourceColumn: Largest usual rise
+
+		annotation SummarizationSetBy = User
+
+	column 'Used in simulator'
+		dataType: string
+		lineageTag: 5f42f286-7f41-496f-a5b9-8f278e6f91ae
+		summarizeBy: none
+		sourceColumn: Used in simulator
+
+		annotation SummarizationSetBy = User
+
+	partition 'Group Elasticity' = m
+		mode: import
+		source =
+				let
+				    Source = ReadCsv("elasticities.csv"),
+				    Rows = Table.SelectRows(Source, each [level] = "group"),
+				    Named = Table.AddColumn(Rows, "Spirit group", each Record.Field([whiskey = "Whiskey", vodka = "Vodka", tequila = "Tequila", #"flavored whiskey and liqueur" = "Flavored whiskey"], [spirit_group]), type text),
+				    Used = Table.AddColumn(Named, "Used in simulator", each if [in_simulator] = "TRUE" then "Yes" else "No", type text),
+				    Picked = Table.SelectColumns(Used, {"Spirit group", "elasticity", "elasticity_low", "elasticity_high", "price_change_p05", "price_change_p95", "Used in simulator"}),
+				    Renamed = Table.RenameColumns(Picked, {{"elasticity", "Elasticity"}, {"elasticity_low", "Low"}, {"elasticity_high", "High"}, {"price_change_p05", "Largest usual cut"}, {"price_change_p95", "Largest usual rise"}}),
+				    Typed = Table.TransformColumnTypes(Renamed, {{"Elasticity", type number}, {"Low", type number}, {"High", type number}, {"Largest usual cut", type number}, {"Largest usual rise", type number}}, "en-US")
+				in
+				    Typed
+

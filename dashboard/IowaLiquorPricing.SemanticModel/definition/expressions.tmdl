@@ -1,0 +1,19 @@
+/// Folder that holds the CSV files from R. Change this if the project moves.
+expression DataFolder = "C:\iowa-liquor-pricing\data\processed\" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+	lineageTag: dbfaaf88-33fe-40a6-94e0-9ee0fc8f193b
+
+	annotation PBI_ResultType = Text
+
+/// Reads one CSV file and turns empty cells into nulls
+expression ReadCsv =
+		(name as text) as table =>
+		let
+		    Source = Csv.Document(File.Contents(DataFolder & name), [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]),
+		    Headers = Table.PromoteHeaders(Source, [PromoteAllScalars = true]),
+		    Nulls = Table.ReplaceValue(Headers, "", null, Replacer.ReplaceValue, Table.ColumnNames(Headers))
+		in
+		    Nulls
+	lineageTag: 2554bac4-5611-4945-99f2-dff656b93f87
+
+	annotation PBI_ResultType = Function
+

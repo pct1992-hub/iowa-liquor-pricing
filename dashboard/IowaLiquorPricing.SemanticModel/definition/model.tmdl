@@ -1,0 +1,27 @@
+model Model
+	culture: en-US
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	sourceQueryCulture: en-US
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation __PBI_TimeIntelligenceEnabled = 0
+
+annotation PBI_QueryOrder = ["DataFolder","ReadCsv","Group Elasticity","Item Elasticity","Baseline","Product Choice","Price Change","Cost Rule","Result","Sales Bridge","Promotion Lift","Calculations"]
+
+annotation PBI_ProTooling = ["DevMode"]
+
+ref table Baseline
+ref table Calculations
+ref table 'Cost Rule'
+ref table 'Group Elasticity'
+ref table 'Item Elasticity'
+ref table 'Price Change'
+ref table 'Product Choice'
+ref table 'Promotion Lift'
+ref table Result
+ref table 'Sales Bridge'
+
+ref cultureInfo en-US
+

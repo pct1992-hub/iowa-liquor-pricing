@@ -1,0 +1,389 @@
+---
+title: "Iowa liquor sales: data-quality check"
+subtitle: "Step 1. Vodka, whiskey and tequila, all stores, January 2023 to December 2025"
+author: "Peter Thompson"
+date: today
+---
+
+```{r}
+#| label: setup
+library(dplyr)
+library(readr)
+library(ggplot2)
+library(lubridate)
+library(knitr)
+
+slice  <- readRDS("data/processed/slice.rds")
+stores <- readRDS("data/processed/store_activity.rds")
+source_counts <- readRDS("data/processed/source_row_counts.rds")
+manifest <- read_csv("data/raw/manifest.csv", show_col_types = FALSE)
+
+num <- function(x) format(round(x), big.mark = ",", trim = TRUE)
+pct <- function(x, d = 1) paste0(formatC(100 * x, format = "f", digits = d), "%")
+usd <- function(x) paste0("$", num(x))
+
+blue <- "#257de0"
+theme_set(theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
+        plot.title.position = "plot"))
+
+sales  <- slice |> filter(!is_return)
+usable <- sales |> filter(!cents_missing)
+```
+
+```{r}
+#| label: headline-numbers
+whole <- function(x) abs(x - round(x)) < 1e-9
+late  <- slice |> filter(cents_missing)
+blank_retail <- mean(is.na(slice$state_bottle_retail))
+
+# Do the late-2025 figures look rounded down? Compare each line with the item's
+# October 2025 price, for items that had exactly one price that month.
+october <- usable |>
+  filter(ordered_on >= as.Date("2025-10-01")) |>
+  group_by(item_no) |>
+  summarise(oct_price = median(price_paid),
+            prices = n_distinct(round(price_paid, 2)), lines = n()) |>
+  filter(prices == 1, lines >= 10)
+trunc_test <- sales |> filter(cents_missing) |>
+  inner_join(october, by = "item_no") |>
+  mutate(expected = oct_price * sales_bottles,
+         liters   = sales_bottles * bottle_volume_ml / 1000)
+dollar_floor <- mean(floor(trunc_test$expected + 1e-6) == trunc_test$sales_dollars)
+liter_floor  <- mean(floor(trunc_test$liters + 1e-6) == trunc_test$sales_liters)
+```
+
+## Summary
+
+The slice is complete enough to model, with `r num(nrow(slice))` invoice lines worth `r usd(sum(slice$sales_dollars))`. Five problems need handling first.
+
+1. **The published bottle price is missing for most of the period.** `state_bottle_cost` and `state_bottle_retail` are blank on every line before July 2025, which is `r pct(blank_retail)` of the slice. The analysis will use price paid, `sales_dollars / sales_bottles`, which is available throughout.
+2. **November and December 2025 have lost their cents.** Dollars, liters, cost and retail are all whole numbers from the start of November. They appear to have been rounded down. Prices in these two months are too coarse for elasticity work as published.
+3. **`invoice_id` changes meaning in September 2025.** Before then it identifies one line. Afterwards it identifies a whole invoice with many lines. Checking for duplicates on this column alone would wrongly delete valid sales.
+4. **Miniatures are sold in sleeves, but counted as single bottles.** Their liters are understated, and price per liter is overstated by roughly the number of bottles in the sleeve.
+5. **The state moves products between categories.** Filtering sales by category cuts off part of a product's history. This report groups by product instead.
+
+Exact duplicates, missing values in key fields and extreme prices are all rare.
+
+## Source and schema
+
+The data is published by the State of Iowa on the Iowa Data Hub, with one dataset per calendar year. Files were downloaded on `r format(as.Date(substr(manifest$downloaded_at[1], 1, 10)), "%B %d, %Y")`. `data/raw/manifest.csv` records each file's size and fingerprint.
+
+Two details differ from common descriptions of this dataset, including this project's own brief:
+
+- **The old address no longer works.** Dataset `m3tr-qhgy` and its Socrata API return "not found". The new export returns a full year at a time, so the filtering happens in R.
+- **The license listed is CC BY 4.0, not public domain.** The data is free to use, but the State of Iowa must be credited.
+
+The schema has 23 columns and is identical for all three years.
+
+```{r}
+#| label: schema
+jsonlite::fromJSON("data/raw/iowa_liquor_sales_2025_columns.json") |>
+  mutate(meaning = c(
+    "Invoice line (to Aug 2025) or invoice (from Sep 2025)", "Order date",
+    "Store number", "Store name", "Street address", "City", "ZIP code",
+    "County FIPS code", "County", "Category code", "Category name",
+    "Vendor number", "Vendor name", "Item number", "Item description",
+    "Bottles per case", "Bottle size, ml", "What the state paid per bottle",
+    "What the store pays per bottle", "Bottles ordered (negative for returns)",
+    "Order value", "Liters", "Gallons")) |>
+  kable(col.names = c("Column", "Published type", "Meaning"))
+```
+
+The "Meaning" column is my reading of the names and values. The state's schema file gives only names and types.
+
+**Choice: read codes as text.** Store and item numbers are labels, not quantities. Reading them as numbers would turn store `010003` into `10003` and break joins.
+
+## Scope
+
+**Choice: keep every store.** The full slice fits comfortably in memory, so there was no need to sample counties. That avoids having to argue that a few counties represent the state.
+
+**Choice: group by product, not by the category on each sale.** The state moves products between categories. Skrewball Peanut Butter Whiskey (750 ml) was a "distilled spirits specialty" until October 2024 and a blended whiskey afterwards. Filtering by category would make it look like a launch.
+
+```{r}
+#| label: moved
+core <- function(code) grepl("^(101|103)", code) |
+  code %in% c("1022100", "1022200", "1081600")
+moved <- slice |>
+  group_by(item_no) |>
+  summarise(inside = any(core(category_code)), outside = any(!core(category_code)),
+            lost = sum(sales_dollars[!core(category_code)])) |>
+  filter(inside, outside)
+never <- slice |> group_by(item_no) |> filter(!any(core(category_code))) |> ungroup()
+```
+
+`r num(nrow(moved))` products moved in or out of the relevant categories. A category filter would have dropped `r usd(sum(moved$lost))` of their sales. Another `r num(n_distinct(never$item_no))` products, worth `r usd(sum(never$sales_dollars))`, were never filed under these categories on a sale. They were added using the state's product list or their names.
+
+**Choice: split whiskey in two.** The state files Fireball as a liqueur but Crown Royal Apple as a Canadian whisky, although both are flavored. Here, "whiskey" is unflavored only. Flavored whiskeys and whiskey liqueurs form their own group. Flavored products were found by words in their names, so a few may be in the wrong group. `R/item_overrides.csv` is there for corrections.
+
+**Other scope choices.** Flavored vodka is included in vodka, and mezcal is excluded from tequila. Creams and nogs are excluded, even when the state files them as whiskey, because they are a different kind of product. Bottled and canned cocktails are excluded too, including those the state files as whiskey.
+
+**Gift packs are included but flagged.** Their price covers a glass or a second bottle, so they count in sales totals but should stay out of price models. They were also found by name.
+
+```{r}
+#| label: scope-table
+slice |>
+  group_by(spirit_group) |>
+  summarise(lines = n(), items = n_distinct(item_no),
+            bottles = sum(sales_bottles), dollars = sum(sales_dollars)) |>
+  mutate(across(lines:bottles, num), dollars = usd(dollars)) |>
+  kable(col.names = c("Group", "Lines", "Items", "Bottles", "Dollars"),
+        align = "lrrrr")
+gift <- slice |> filter(is_gift_pack)
+```
+
+Gift packs are `r pct(sum(gift$sales_dollars) / sum(slice$sales_dollars))` of these dollars.
+
+## Row counts
+
+```{r}
+#| label: row-counts
+by_year <- slice |>
+  group_by(year = year(ordered_on)) |>
+  summarise(lines = n(), stores = n_distinct(store_no),
+            first = min(ordered_on), last = max(ordered_on),
+            dollars = sum(sales_dollars)) |>
+  left_join(source_counts, by = "year")
+stopifnot(sum(by_year$lines) == nrow(slice))
+
+by_year |>
+  transmute(year, num(rows_all_spirits), num(lines), pct(lines / rows_all_spirits),
+            num(stores), first, last, usd(dollars)) |>
+  kable(col.names = c("Year", "Rows, all spirits", "Rows in slice", "Share",
+                      "Stores", "First date", "Last date", "Dollars"),
+        align = "lrrrrllr")
+
+months_present <- n_distinct(floor_date(slice$ordered_on, "month"))
+```
+
+All `r months_present` of 36 months are present.
+
+## Missing values
+
+```{r}
+#| label: missing
+slice |>
+  select(invoice_id:sales_gallons) |>
+  summarise(across(everything(), ~ sum(is.na(.x)))) |>
+  tidyr::pivot_longer(everything(), names_to = "column", values_to = "missing") |>
+  filter(missing > 0) |>
+  mutate(share = pct(missing / nrow(slice), 2), missing = num(missing)) |>
+  kable(col.names = c("Column", "Missing", "Share of rows"), align = "lrr")
+
+no_address <- slice |> filter(is.na(store_city))
+```
+
+Every other column is complete. Address fields are missing on `r num(nrow(no_address))` lines from `r n_distinct(no_address$store_no)` stores. Store numbers are present, so these lines only matter for county-level work.
+
+**Choice: use price paid.** Where both exist and still have cents, price paid can be compared with the published retail price:
+
+```{r}
+#| label: price-agreement
+both <- usable |> filter(!is.na(state_bottle_retail)) |>
+  mutate(diff = price_paid - state_bottle_retail)
+agree <- mean(abs(both$diff) < 0.011)
+
+one_price <- usable |>
+  group_by(item_no, month = floor_date(ordered_on, "month")) |>
+  summarise(lines = n(), prices = n_distinct(round(price_paid, 2)), .groups = "drop") |>
+  filter(lines >= 20)
+```
+
+They agree to the cent on `r pct(agree)` of lines from July to October 2025. Price paid also behaves like a statewide list price: in `r pct(mean(one_price$prices == 1))` of item-months with at least 20 lines, every store paid the same price.
+
+## Changes in how the state records data
+
+```{r}
+#| label: fig-cents
+#| fig-cap: "Share of invoice lines with a whole-dollar value, by month."
+#| fig-height: 3.6
+#| fig-alt: "Column chart. Roughly a third of lines are whole dollars each month until October 2025, then all lines in November and December 2025."
+slice |>
+  group_by(month = floor_date(ordered_on, "month")) |>
+  summarise(share = mean(whole(sales_dollars))) |>
+  ggplot(aes(month, share)) +
+  geom_col(fill = blue, width = 22) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1),
+                     expand = expansion(c(0, .04))) +
+  labs(title = "Cents disappear from the data in November 2025", x = NULL, y = NULL)
+```
+
+**The cents.** From November 2025, `r pct(mean(whole(late$sales_dollars)))` of lines are whole dollars and `r pct(mean(whole(late$sales_liters)))` are whole liters. To test for rounding down, I took items with a single price in October 2025 and worked out what each later line should have cost. Rounding that down matches the published dollars on `r pct(dollar_floor)` of lines. Rounding down bottles times bottle size matches the published liters on `r pct(liter_floor)`. This points to a fault in the export, not a price change. I have not confirmed it with the state.
+
+The size of the error depends on the order. One bottle of a $10.50 item shows as $10, almost 5% too low. A case of 12 is off by less than nine cents a bottle.
+
+```{r}
+#| label: invoice-regime
+regime <- slice |>
+  mutate(period = if_else(ordered_on < as.Date("2025-09-01"),
+                          "Jan 2023 to Aug 2025", "Sep to Dec 2025")) |>
+  group_by(period) |>
+  summarise(lines = n(), ids = n_distinct(invoice_id)) |>
+  mutate(per_id = lines / ids)
+regime |>
+  transmute(period, num(lines), num(ids), round(per_id, 1)) |>
+  kable(col.names = c("Period", "Lines", "Distinct invoice_id", "Lines per ID"),
+        align = "lrrr")
+```
+
+**The invoice number.** The jump in lines per ID shows the switch from line numbers to invoice numbers.
+
+**The published prices.** Cost and retail are filled in from July 2025 and blank before.
+
+## Duplicate invoice lines
+
+```{r}
+#| label: duplicates
+exact <- sum(slice$exact_duplicate)
+raw_id_dups <- sum(duplicated(slice$invoice_id))
+possible <- sales |>
+  count(ordered_on, store_no, item_no, sales_bottles, sales_dollars) |>
+  filter(n > 1)
+possible_extra <- sum(possible$n - 1)
+```
+
+| Test | Extra lines |
+|---|---:|
+| Every column identical | `r num(exact)` |
+| Same `invoice_id` (misleading from September 2025) | `r num(raw_id_dups)` |
+| Same store, item, day, bottles and dollars | `r num(possible_extra)` |
+
+**Choice: drop only the `r num(exact)` exact duplicates.** The `r num(possible_extra)` look-alikes, `r pct(possible_extra / nrow(slice), 2)` of the slice, may be double entries or may be two real orders on one day. The data cannot tell them apart, so they stay in. The effect of removing them can be tested in the modeling step.
+
+## Returns
+
+```{r}
+#| label: returns
+ret <- slice |> filter(is_return)
+```
+
+`r num(nrow(ret))` lines have negative bottles, worth `r usd(abs(sum(ret$sales_dollars)))`. No line has zero bottles or zero dollars.
+
+**Choice: exclude returns from price and demand estimates, and keep them in sales totals.** A return is not a response to today's price, but it does reduce revenue.
+
+## Price outliers
+
+```{r}
+#| label: outliers
+flagged <- usable |>
+  group_by(item_no) |>
+  mutate(typical = median(price_paid)) |>
+  ungroup() |>
+  filter(price_paid > 2 * typical | price_paid < typical / 2)
+
+flagged |>
+  group_by(im_desc, typical) |>
+  summarise(lines = n(), low = min(price_paid), high = max(price_paid),
+            .groups = "drop") |>
+  arrange(desc(lines)) |>
+  slice_head(n = 10) |>
+  mutate(across(c(typical, low, high), ~ sprintf("$%.2f", .x))) |>
+  kable(col.names = c("Item", "Typical price", "Flagged lines", "Lowest", "Highest"),
+        align = "lrrrr")
+```
+
+**Choice: compare each item with its own median.** A single cut-off would flag rare whiskeys that really do cost thousands of dollars and miss a cheap vodka at double its price. Only `r num(nrow(flagged))` lines, across `r n_distinct(flagged$item_no)` items, are more than twice or less than half the item's typical price. November and December 2025 are left out of this test because of the missing cents.
+
+Some of these may be genuine price resets or a change in what counts as one unit, so they are flagged and not deleted.
+
+```{r}
+#| label: minis
+ppl <- usable |>
+  filter(bottle_volume_ml %in% c(50, 200, 375, 750, 1000, 1750)) |>
+  group_by(bottle_volume_ml) |>
+  summarise(lines = n(), ppl = median(price_paid / (bottle_volume_ml / 1000)))
+mini <- usable |> filter(bottle_volume_ml == 50)
+ppl |>
+  transmute(paste(bottle_volume_ml, "ml"), num(lines), sprintf("$%.2f", ppl)) |>
+  kable(col.names = c("Bottle size", "Lines", "Median price per liter"), align = "lrr")
+```
+
+**Miniatures.** The 50 ml size appears to cost about ten times as much per liter as other sizes. The state's product list shows that most 50 ml items have an inner pack of 10 or 12, so one "bottle" here is usually a sleeve. These items are `r pct(nrow(mini) / nrow(usable))` of lines and `r pct(sum(mini$sales_dollars) / sum(usable$sales_dollars))` of dollars in the months tested. Item-level elasticities are unaffected if the sleeve size stays constant. Any price-per-liter or volume-mix figure needs a correction first.
+
+## Store openings and closings
+
+```{r}
+#| label: stores
+start_cut <- as.Date("2023-04-01")
+end_cut   <- as.Date("2025-10-01")
+opened <- stores |> filter(first_purchase >= start_cut)
+closed <- stores |> filter(last_purchase < end_cut)
+steady <- stores |> filter(first_purchase < start_cut, last_purchase >= end_cut)
+
+handover <- inner_join(
+  opened |> select(store_address, store_city, new = store_no, first_purchase),
+  closed |> select(store_address, store_city, old = store_no, last_purchase),
+  by = c("store_address", "store_city"), relationship = "many-to-many") |>
+  filter(new != old, !is.na(store_address),
+         between(as.integer(first_purchase - last_purchase), -30, 180))
+```
+
+There is no opening or closing date in the sales data, so I inferred them from purchases of any spirit, not only the three in this slice.
+
+- **Opened:** first purchase on or after April 1, 2023. `r num(nrow(opened))` stores.
+- **Closed:** no purchase after September 30, 2025. `r num(nrow(closed))` stores.
+- **Active at both ends:** `r num(nrow(steady))` of `r num(nrow(stores))` stores.
+
+**Choice: use a gap of about 90 days.** `r num(sum(stores$longest_gap_days > 90, na.rm = TRUE))` stores went more than 90 days without buying and then returned, so some "closed" stores may only be paused.
+
+```{r}
+#| label: fig-stores
+#| fig-cap: "Store numbers appearing and disappearing, by quarter."
+#| fig-height: 4
+#| fig-alt: "Two column charts of inferred store openings and closings by quarter."
+bind_rows(
+  opened |> transmute(type = "Opened", q = floor_date(first_purchase, "quarter")),
+  closed |> transmute(type = "Closed", q = floor_date(last_purchase, "quarter"))
+) |>
+  count(type, q) |>
+  mutate(type = factor(type, c("Opened", "Closed"))) |>
+  ggplot(aes(q, n)) +
+  geom_col(fill = blue, width = 70) +
+  facet_wrap(~type, ncol = 1) +
+  scale_y_continuous(expand = expansion(c(0, .08))) +
+  labs(title = "Store turnover is steady enough to matter", x = NULL, y = "Stores")
+```
+
+**A new number is not always a new store.** At least `r n_distinct(handover$new)` of the "openings" are at the same address as a store that stopped buying around the same time. These look like ownership or license changes. This is a minimum, because it needs the address to be spelled identically.
+
+**Choice: keep all stores, but control for store in the model.** Otherwise, growth in store count would look like a response to price. The steady group is a useful robustness check.
+
+```{r}
+#| label: concentration
+top_store <- sales |>
+  group_by(store_no) |>
+  summarise(name = last(store_name), dollars = sum(sales_dollars)) |>
+  arrange(desc(dollars))
+largest <- sales |> slice_max(sales_bottles, n = 1, with_ties = FALSE)
+```
+
+**A few buyers are very large.** The top 10 stores make up `r pct(sum(top_store$dollars[1:10]) / sum(top_store$dollars))` of dollars. The largest single line is `r num(largest$sales_bottles)` bottles of `r largest$im_desc`, bought by `r largest$store_name`. An order that size looks more like stock-up buying than shelf demand, so results should be checked with and without the largest accounts.
+
+## Limitations
+
+1. **This is sell-in, not consumer sales.** It records what stores bought from the state. Elasticities will describe how retailers respond to wholesale price.
+2. **The state sets the price.** Nearly every store pays the same price at the same time, so there are no stores on a different price to compare against. Price effects must come from changes over time, which makes seasonality harder to separate.
+3. **There is no promotion flag.** Temporary price cuts must be inferred from price changes.
+4. **Store orders are lumpy.** Weekly or monthly totals will be needed.
+5. **November and December 2025 are imprecise.** This affects the 2025 holiday season, and any full-year 2025 total is slightly understated.
+6. **Store openings and closings are inferred,** as described above.
+7. **Look-alike orders cannot be resolved** from this data alone.
+8. **Product groups rely partly on names.** Flavored products, gift packs and special orders were identified by words in the description.
+9. **The state may revise the data.** Results describe the files as downloaded, identified in the manifest.
+
+## Decisions carried into step 2
+
+| Issue | Treatment |
+|---|---|
+| Price | Use dollars divided by bottles, not the published retail price |
+| Elasticity window | January 2023 to October 2025, unless a corrected file is found |
+| Exact duplicates | Drop |
+| Look-alike orders | Keep, then test the effect |
+| Product groups | Set once per product, with unflavored and flavored whiskey apart |
+| Gift packs | Keep in totals, exclude from price models |
+| Returns | Exclude from demand models, keep in revenue totals |
+| Price outliers | Flag, then test the effect |
+| Miniatures | Convert sleeves to bottles before any per-liter work |
+| Stores | Keep all, control for store, check on the steady group |
+
+*Source: State of Iowa, Iowa Data Hub, Iowa Liquor Sales 2023, 2024 and 2025, plus Iowa Liquor Products. Licensed under CC BY 4.0. Filtered and flagged by the author.*

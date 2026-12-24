@@ -1,0 +1,76 @@
+/// Sales by product, November 2024 to October 2025, net of returns and without gift packs.
+table Baseline
+	lineageTag: 544dde72-4b09-4f1a-b503-0bb0a2759e77
+
+	column 'Spirit group'
+		dataType: string
+		lineageTag: b9f78b28-4e3e-4c94-8b9f-041b0b4b97c1
+		summarizeBy: none
+		sourceColumn: Spirit group
+
+		annotation SummarizationSetBy = User
+
+	column 'Item no'
+		dataType: string
+		lineageTag: cfff023f-e6c6-4907-a250-ba175161288a
+		summarizeBy: none
+		sourceColumn: Item no
+
+		annotation SummarizationSetBy = User
+
+	column 'Item name'
+		dataType: string
+		lineageTag: 439c69d5-032e-47fd-ac3b-ed80c4261d48
+		summarizeBy: none
+		sourceColumn: Item name
+
+		annotation SummarizationSetBy = User
+
+	column Bottles
+		dataType: double
+		formatString: #,0
+		lineageTag: 84aa086a-6773-4edf-b00f-5d6bd5cf3dce
+		summarizeBy: none
+		sourceColumn: Bottles
+
+		annotation SummarizationSetBy = User
+
+	column Sales
+		dataType: double
+		formatString: $#,0
+		lineageTag: f7b2c2e8-719e-4a8e-81b2-be64c9365863
+		summarizeBy: none
+		sourceColumn: Sales
+
+		annotation SummarizationSetBy = User
+
+	column Cost
+		dataType: double
+		formatString: $#,0
+		lineageTag: 68bd31c3-2c3f-4245-bbcb-ae3e57e8a85d
+		summarizeBy: none
+		sourceColumn: Cost
+
+		annotation SummarizationSetBy = User
+
+	column Margin
+		dataType: double
+		formatString: $#,0
+		lineageTag: 3ddc30e1-136b-4e2e-86c0-20f29e768377
+		summarizeBy: none
+		sourceColumn: Margin
+
+		annotation SummarizationSetBy = User
+
+	partition Baseline = m
+		mode: import
+		source =
+				let
+				    Source = ReadCsv("baseline.csv"),
+				    Named = Table.AddColumn(Source, "Spirit group", each Record.Field([whiskey = "Whiskey", vodka = "Vodka", tequila = "Tequila", #"flavored whiskey and liqueur" = "Flavored whiskey"], [spirit_group]), type text),
+				    Picked = Table.SelectColumns(Named, {"Spirit group", "item_no", "item_name", "baseline_bottles", "sales_dollars", "cost_dollars", "margin_dollars"}),
+				    Renamed = Table.RenameColumns(Picked, {{"item_no", "Item no"}, {"item_name", "Item name"}, {"baseline_bottles", "Bottles"}, {"sales_dollars", "Sales"}, {"cost_dollars", "Cost"}, {"margin_dollars", "Margin"}}),
+				    Typed = Table.TransformColumnTypes(Renamed, List.Combine({{{"Item no", type text}, {"Item name", type text}}, {{"Bottles", type number}, {"Sales", type number}, {"Cost", type number}, {"Margin", type number}}}), "en-US")
+				in
+				    Typed
+

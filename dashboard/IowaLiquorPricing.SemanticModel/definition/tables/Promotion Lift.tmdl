@@ -1,0 +1,97 @@
+/// What happens to orders around a temporary price cut.
+table 'Promotion Lift'
+	lineageTag: 9ecb6052-7652-4a44-b35a-ac6d47c72112
+
+	column 'Spirit group'
+		dataType: string
+		lineageTag: 84a55d63-f27f-4414-bd0c-ce2e29e9480d
+		summarizeBy: none
+		sourceColumn: Spirit group
+
+		annotation SummarizationSetBy = User
+
+	column Promotions
+		dataType: int64
+		formatString: 0
+		lineageTag: e888f4db-5ce5-417d-ae72-cb8946d619fe
+		summarizeBy: none
+		sourceColumn: Promotions
+
+		annotation SummarizationSetBy = User
+
+	column 'Typical cut'
+		dataType: double
+		formatString: 0%
+		lineageTag: fc75cd76-a79c-4b62-9115-8cdbda0657c0
+		summarizeBy: none
+		sourceColumn: Typical cut
+
+		annotation SummarizationSetBy = User
+
+	column Lift
+		dataType: double
+		formatString: +0%;-0%;0%
+		lineageTag: 49573f18-2bf3-4c5e-a558-e5ab47159602
+		summarizeBy: none
+		sourceColumn: Lift
+
+		annotation SummarizationSetBy = User
+
+	column 'Lift low'
+		dataType: double
+		formatString: +0%;-0%;0%
+		lineageTag: c91ce504-787d-4857-921d-2fea981462ea
+		summarizeBy: none
+		sourceColumn: Lift low
+
+		annotation SummarizationSetBy = User
+
+	column 'Lift high'
+		dataType: double
+		formatString: +0%;-0%;0%
+		lineageTag: b1d2d3a3-4b11-4055-9b64-f22eadbb1a24
+		summarizeBy: none
+		sourceColumn: Lift high
+
+		annotation SummarizationSetBy = User
+
+	column 'Four weeks after'
+		dataType: double
+		formatString: +0%;-0%;0%
+		lineageTag: a7fc04d9-75c8-4b66-88bf-07c3696b37b0
+		summarizeBy: none
+		sourceColumn: Four weeks after
+
+		annotation SummarizationSetBy = User
+
+	column 'Net gain'
+		dataType: double
+		formatString: +0%;-0%;0%
+		lineageTag: d12b6147-322d-4439-a3bc-663a52f5afab
+		summarizeBy: none
+		sourceColumn: Net gain
+
+		annotation SummarizationSetBy = User
+
+	column 'Enough evidence'
+		dataType: string
+		lineageTag: b6562ef0-4bd2-44db-b1d1-bde592287c26
+		summarizeBy: none
+		sourceColumn: Enough evidence
+
+		annotation SummarizationSetBy = User
+
+	partition 'Promotion Lift' = m
+		mode: import
+		source =
+				let
+				    Source = ReadCsv("promo_lift.csv"),
+				    Named = Table.AddColumn(Source, "Spirit group", each Record.Field([whiskey = "Whiskey", vodka = "Vodka", tequila = "Tequila", #"flavored whiskey and liqueur" = "Flavored whiskey"], [spirit_group]), type text),
+				    Enough = Table.AddColumn(Named, "Enough evidence", each if [is_reliable] = "TRUE" then "Yes" else "No", type text),
+				    Picked = Table.SelectColumns(Enough, {"Spirit group", "n_promotions", "typical_discount", "lift", "lift_low", "lift_high", "post_dip", "net_lift", "Enough evidence"}),
+				    Renamed = Table.RenameColumns(Picked, {{"n_promotions", "Promotions"}, {"typical_discount", "Typical cut"}, {"lift", "Lift"}, {"lift_low", "Lift low"}, {"lift_high", "Lift high"}, {"post_dip", "Four weeks after"}, {"net_lift", "Net gain"}}),
+				    Typed = Table.TransformColumnTypes(Renamed, List.Combine({{{"Promotions", Int64.Type}}, {{"Typical cut", type number}, {"Lift", type number}, {"Lift low", type number}, {"Lift high", type number}, {"Four weeks after", type number}, {"Net gain", type number}}}), "en-US"),
+				    Rounded = Table.TransformColumns(Typed, List.Transform({"Typical cut", "Lift", "Lift low", "Lift high", "Four weeks after", "Net gain"}, each {_, (v) => if v = null then null else Number.Round(v, 2) + 0, type number}))
+				in
+				    Rounded
+

@@ -1,0 +1,27 @@
+# Raw data is downloaded by the scripts. Only the four files the dashboard
+# reads are kept from the processed data.
+data/raw/*
+!data/raw/manifest.csv
+data/processed/*
+!data/processed/elasticities.csv
+!data/processed/baseline.csv
+!data/processed/promo_lift.csv
+!data/processed/pvm.csv
+
+# Private notes and working files
+*Context Brief*
+product_list_for_review.csv
+dashboard/build_plan.md
+dashboard/measure_walkthrough.*
+
+# Power BI: settings and data saved for one computer
+**/.pbi/
+*.pbix
+
+# R and Quarto
+.Rproj.user/
+.Rhistory
+.RData
+.quarto/
+*_cache/
+**/*.quarto_ipynb

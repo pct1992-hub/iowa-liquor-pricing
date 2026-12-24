@@ -1,0 +1,375 @@
+/// Every calculation in the dashboard.
+table Calculations
+	lineageTag: d48e6933-1da6-4e58-b1c0-bac1ed71d2ea
+
+	/// The slider's position. Zero if nothing is chosen.
+	measure 'Chosen price change' = SELECTEDVALUE ( 'Price Change'[Price change], 0 )
+		formatString: +0%;-0%;0%
+		displayFolder: 1 Choices
+		lineageTag: 8997238b-d899-414b-8b17-e6cedafe565c
+
+	/// The chosen product's item number. Blank means all vodka.
+	measure 'Chosen item' = SELECTEDVALUE ( 'Product Choice'[Item no] )
+		displayFolder: 1 Choices
+		lineageTag: 12365a19-eeaf-4bf3-93f7-ce1f6c4f1599
+
+	/// TRUE when the switch is on 'Cost stays the same', which is also the default.
+	measure 'Cost is fixed' = SELECTEDVALUE ( 'Cost Rule'[Rule], "Cost stays the same" ) = "Cost stays the same"
+		displayFolder: 1 Choices
+		lineageTag: d0798d76-c563-46db-a5e1-63e7835d8c8d
+
+	/// Bottles ordered in the baseline year, for the chosen product or all vodka.
+	measure 'Base bottles' =
+			VAR chosen = [Chosen item]
+			RETURN
+			    CALCULATE (
+			        SUM ( Baseline[Bottles] ),
+			        Baseline[Spirit group] = "Vodka",
+			        FILTER ( ALL ( Baseline[Item no] ), ISBLANK ( chosen ) || Baseline[Item no] = chosen )
+			    )
+		formatString: #,0
+		displayFolder: 2 Baseline
+		lineageTag: 6108ea00-ef3f-4151-b8db-3900026a0a34
+
+	/// Sales dollars in the baseline year.
+	measure 'Base sales' =
+			VAR chosen = [Chosen item]
+			RETURN
+			    CALCULATE (
+			        SUM ( Baseline[Sales] ),
+			        Baseline[Spirit group] = "Vodka",
+			        FILTER ( ALL ( Baseline[Item no] ), ISBLANK ( chosen ) || Baseline[Item no] = chosen )
+			    )
+		formatString: $#,0
+		displayFolder: 2 Baseline
+		lineageTag: 1103c3cd-6782-4b6d-8e93-d7f2a09f604b
+
+	/// The state's cost of those bottles.
+	measure 'Base cost' =
+			VAR chosen = [Chosen item]
+			RETURN
+			    CALCULATE (
+			        SUM ( Baseline[Cost] ),
+			        Baseline[Spirit group] = "Vodka",
+			        FILTER ( ALL ( Baseline[Item no] ), ISBLANK ( chosen ) || Baseline[Item no] = chosen )
+			    )
+		formatString: $#,0
+		displayFolder: 2 Baseline
+		lineageTag: 5e3fafcd-c334-4359-b541-9e1f7c818a11
+
+	/// Sales minus cost in the baseline year.
+	measure 'Base margin' =
+			VAR chosen = [Chosen item]
+			RETURN
+			    CALCULATE (
+			        SUM ( Baseline[Margin] ),
+			        Baseline[Spirit group] = "Vodka",
+			        FILTER ( ALL ( Baseline[Item no] ), ISBLANK ( chosen ) || Baseline[Item no] = chosen )
+			    )
+		formatString: $#,0
+		displayFolder: 2 Baseline
+		lineageTag: ada516ba-4768-4bd8-906b-ca9c89fe823b
+
+	/// Percent change in bottles for a 1% price change. The group figure for all vodka, the product's own figure otherwise.
+	measure 'Elasticity used' =
+			VAR chosen = [Chosen item]
+			RETURN
+			    IF (
+			        ISBLANK ( chosen ),
+			        CALCULATE ( MAX ( 'Group Elasticity'[Elasticity] ), 'Group Elasticity'[Spirit group] = "Vodka" ),
+			        CALCULATE ( MAX ( 'Item Elasticity'[Elasticity] ), 'Item Elasticity'[Item no] = chosen )
+			    )
+		formatString: 0.00
+		displayFolder: 3 Elasticity
+		lineageTag: 6ce9fa87-87ea-44ff-ad54-237668040c27
+
+	/// The more negative end of the 95% interval.
+	measure 'Elasticity low' =
+			VAR chosen = [Chosen item]
+			RETURN
+			    IF (
+			        ISBLANK ( chosen ),
+			        CALCULATE ( MAX ( 'Group Elasticity'[Low] ), 'Group Elasticity'[Spirit group] = "Vodka" ),
+			        CALCULATE ( MAX ( 'Item Elasticity'[Low] ), 'Item Elasticity'[Item no] = chosen )
+			    )
+		formatString: 0.00
+		displayFolder: 3 Elasticity
+		lineageTag: b9440ed2-c386-4a13-83c3-d2825369ffb9
+
+	/// The less negative end of the 95% interval.
+	measure 'Elasticity high' =
+			VAR chosen = [Chosen item]
+			RETURN
+			    IF (
+			        ISBLANK ( chosen ),
+			        CALCULATE ( MAX ( 'Group Elasticity'[High] ), 'Group Elasticity'[Spirit group] = "Vodka" ),
+			        CALCULATE ( MAX ( 'Item Elasticity'[High] ), 'Item Elasticity'[Item no] = chosen )
+			    )
+		formatString: 0.00
+		displayFolder: 3 Elasticity
+		lineageTag: 829b3c40-559f-4224-9051-3fc9d53007e0
+
+	/// Bottles after the price change, using the estimate.
+	measure 'New bottles' = [Base bottles] * POWER ( 1 + [Chosen price change], [Elasticity used] )
+		formatString: #,0
+		displayFolder: 4 New level
+		lineageTag: 1c840b38-cb32-4263-b210-5566d0c6bd49
+
+	/// Sales dollars after the price change, using the estimate. Price moves too, so sales is baseline sales times the change in bottles times the change in price.
+	measure 'New sales' = [Base sales] * POWER ( 1 + [Chosen price change], [Elasticity used] ) * ( 1 + [Chosen price change] )
+		formatString: $#,0
+		displayFolder: 4 New level
+		lineageTag: 63e0b1f9-bd91-42c4-aad2-27f4c5b602a7
+
+	/// The state's margin after the price change, using the estimate. With cost fixed, it is new sales minus the cost of the new number of bottles. With markup fixed, margin moves in line with sales.
+	measure 'New margin' =
+			IF (
+			    [Cost is fixed],
+			    [New sales] - [Base cost] * POWER ( 1 + [Chosen price change], [Elasticity used] ),
+			    [Base margin] * DIVIDE ( [New sales], [Base sales] )
+			)
+		formatString: $#,0
+		displayFolder: 4 New level
+		lineageTag: 2ff52e02-3aaa-419d-9d2f-67166b0368ef
+
+	/// Bottles after the price change, using the low end of the elasticity.
+	measure 'New bottles at low' = [Base bottles] * POWER ( 1 + [Chosen price change], [Elasticity low] )
+		formatString: #,0
+		displayFolder: 4 New level
+		lineageTag: 31b26a57-6b14-4975-9553-4e466721caff
+
+	/// Sales dollars after the price change, using the low end of the elasticity. Price moves too, so sales is baseline sales times the change in bottles times the change in price.
+	measure 'New sales at low' = [Base sales] * POWER ( 1 + [Chosen price change], [Elasticity low] ) * ( 1 + [Chosen price change] )
+		formatString: $#,0
+		displayFolder: 4 New level
+		lineageTag: afa088d8-f0ab-49df-b94e-9bfa7a4b0a43
+
+	/// The state's margin after the price change, using the low end of the elasticity. With cost fixed, it is new sales minus the cost of the new number of bottles. With markup fixed, margin moves in line with sales.
+	measure 'New margin at low' =
+			IF (
+			    [Cost is fixed],
+			    [New sales at low] - [Base cost] * POWER ( 1 + [Chosen price change], [Elasticity low] ),
+			    [Base margin] * DIVIDE ( [New sales at low], [Base sales] )
+			)
+		formatString: $#,0
+		displayFolder: 4 New level
+		lineageTag: d1a64424-04f1-4cdd-af97-8e9dccf8097f
+
+	/// Bottles after the price change, using the high end of the elasticity.
+	measure 'New bottles at high' = [Base bottles] * POWER ( 1 + [Chosen price change], [Elasticity high] )
+		formatString: #,0
+		displayFolder: 4 New level
+		lineageTag: a613cd7a-7fa7-4524-87fe-32ec29544fbb
+
+	/// Sales dollars after the price change, using the high end of the elasticity. Price moves too, so sales is baseline sales times the change in bottles times the change in price.
+	measure 'New sales at high' = [Base sales] * POWER ( 1 + [Chosen price change], [Elasticity high] ) * ( 1 + [Chosen price change] )
+		formatString: $#,0
+		displayFolder: 4 New level
+		lineageTag: 68f08de6-902b-4205-9883-13aab62f4f4c
+
+	/// The state's margin after the price change, using the high end of the elasticity. With cost fixed, it is new sales minus the cost of the new number of bottles. With markup fixed, margin moves in line with sales.
+	measure 'New margin at high' =
+			IF (
+			    [Cost is fixed],
+			    [New sales at high] - [Base cost] * POWER ( 1 + [Chosen price change], [Elasticity high] ),
+			    [Base margin] * DIVIDE ( [New sales at high], [Base sales] )
+			)
+		formatString: $#,0
+		displayFolder: 4 New level
+		lineageTag: 029f7afd-8c0a-44ae-9529-148dba78c949
+
+	/// Estimated change in bottles, as a share of the baseline.
+	measure 'Bottles change' = ROUND ( DIVIDE ( [New bottles], [Base bottles] ) - 1, 6 )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 5 Change
+		lineageTag: c4bd1f57-05ea-40bc-87fd-2e4da173f7cb
+
+	/// The smaller of the two results from the ends of the elasticity interval. Which end is lower depends on whether the price goes up or down.
+	measure 'Bottles change low' = ROUND ( MIN ( DIVIDE ( [New bottles at low], [Base bottles] ), DIVIDE ( [New bottles at high], [Base bottles] ) ) - 1, 6 )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 5 Change
+		lineageTag: d52c490f-621b-4122-b81a-30807e216562
+
+	/// The larger of the two results from the ends of the elasticity interval.
+	measure 'Bottles change high' = ROUND ( MAX ( DIVIDE ( [New bottles at low], [Base bottles] ), DIVIDE ( [New bottles at high], [Base bottles] ) ) - 1, 6 )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 5 Change
+		lineageTag: 62273e9f-b949-408c-9011-2818bb748543
+
+	/// Estimated change in sales, as a share of the baseline.
+	measure 'Sales change' = ROUND ( DIVIDE ( [New sales], [Base sales] ) - 1, 6 )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 5 Change
+		lineageTag: 74a01261-0329-4c48-873d-1f25f04ed581
+
+	/// The smaller of the two results from the ends of the elasticity interval. Which end is lower depends on whether the price goes up or down.
+	measure 'Sales change low' = ROUND ( MIN ( DIVIDE ( [New sales at low], [Base sales] ), DIVIDE ( [New sales at high], [Base sales] ) ) - 1, 6 )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 5 Change
+		lineageTag: cb8f730b-fb24-45a3-bd04-a43f01a6ba4c
+
+	/// The larger of the two results from the ends of the elasticity interval.
+	measure 'Sales change high' = ROUND ( MAX ( DIVIDE ( [New sales at low], [Base sales] ), DIVIDE ( [New sales at high], [Base sales] ) ) - 1, 6 )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 5 Change
+		lineageTag: d12efee3-1002-4def-bc05-9b59b4e9c895
+
+	/// Estimated change in margin, as a share of the baseline.
+	measure 'Margin change' = ROUND ( DIVIDE ( [New margin], [Base margin] ) - 1, 6 )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 5 Change
+		lineageTag: d8beb68c-6546-4ae4-be58-cab08d65a10b
+
+	/// The smaller of the two results from the ends of the elasticity interval. Which end is lower depends on whether the price goes up or down.
+	measure 'Margin change low' = ROUND ( MIN ( DIVIDE ( [New margin at low], [Base margin] ), DIVIDE ( [New margin at high], [Base margin] ) ) - 1, 6 )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 5 Change
+		lineageTag: ea0f9e5c-f008-4576-a47c-306f2deb8b0e
+
+	/// The larger of the two results from the ends of the elasticity interval.
+	measure 'Margin change high' = ROUND ( MAX ( DIVIDE ( [New margin at low], [Base margin] ), DIVIDE ( [New margin at high], [Base margin] ) ) - 1, 6 )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 5 Change
+		lineageTag: a8ed601c-81d8-49f5-9d94-bdee96a55289
+
+	/// Results table: the baseline year.
+	measure Baseline =
+			SWITCH (
+			    SELECTEDVALUE ( 'Result'[Measure] ),
+			    "Bottles", FORMAT ( [Base bottles], "#,0" ),
+			    "Sales dollars", FORMAT ( [Base sales], "$#,0" ),
+			    "State margin", FORMAT ( [Base margin], "$#,0" )
+			)
+		displayFolder: 6 Text and table
+		lineageTag: 01074a86-e7db-408d-a9d7-c5524df77a2f
+
+	/// Results table: the estimate after the price change.
+	measure Estimate =
+			SWITCH (
+			    SELECTEDVALUE ( 'Result'[Measure] ),
+			    "Bottles", FORMAT ( [New bottles], "#,0" ),
+			    "Sales dollars", FORMAT ( [New sales], "$#,0" ),
+			    "State margin", FORMAT ( [New margin], "$#,0" )
+			)
+		displayFolder: 6 Text and table
+		lineageTag: 37637e37-c584-4396-a206-b600b71aac66
+
+	/// Results table: estimated change.
+	measure Change =
+			SWITCH (
+			    SELECTEDVALUE ( 'Result'[Measure] ),
+			    "Bottles", [Bottles change],
+			    "Sales dollars", [Sales change],
+			    "State margin", [Margin change]
+			)
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 6 Text and table
+		lineageTag: 1fc9ce68-9551-4cea-91d6-bd5a5e644a88
+
+	/// Results table: low end of the range.
+	measure Low =
+			SWITCH (
+			    SELECTEDVALUE ( 'Result'[Measure] ),
+			    "Bottles", [Bottles change low],
+			    "Sales dollars", [Sales change low],
+			    "State margin", [Margin change low]
+			)
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 6 Text and table
+		lineageTag: d74484f2-02d9-4c19-be13-f21183e03af4
+
+	/// Results table: high end of the range.
+	measure High =
+			SWITCH (
+			    SELECTEDVALUE ( 'Result'[Measure] ),
+			    "Bottles", [Bottles change high],
+			    "Sales dollars", [Sales change high],
+			    "State margin", [Margin change high]
+			)
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 6 Text and table
+		lineageTag: a2e382ab-376b-41a7-ab13-caf17b3608c7
+
+	/// The range warning's lower limit. For all vodka, 90% of observed changes fall inside the limits. For one product, it is the largest cut seen.
+	measure 'Lowest price change seen' =
+			VAR chosen = [Chosen item]
+			RETURN
+			    IF (
+			        ISBLANK ( chosen ),
+			        CALCULATE ( MAX ( 'Group Elasticity'[Largest usual cut] ), 'Group Elasticity'[Spirit group] = "Vodka" ),
+			        CALCULATE ( MAX ( 'Item Elasticity'[Largest cut seen] ), 'Item Elasticity'[Item no] = chosen )
+			    )
+		formatString: 0%
+		displayFolder: 6 Text and table
+		lineageTag: fe7021d3-8a4f-42df-9b5f-9092a73d9a2d
+
+	/// The range warning's upper limit.
+	measure 'Highest price change seen' =
+			VAR chosen = [Chosen item]
+			RETURN
+			    IF (
+			        ISBLANK ( chosen ),
+			        CALCULATE ( MAX ( 'Group Elasticity'[Largest usual rise] ), 'Group Elasticity'[Spirit group] = "Vodka" ),
+			        CALCULATE ( MAX ( 'Item Elasticity'[Largest rise seen] ), 'Item Elasticity'[Item no] = chosen )
+			    )
+		formatString: 0%
+		displayFolder: 6 Text and table
+		lineageTag: 2c2880db-9fbe-4c1b-a5fd-3074b2d21977
+
+	/// Warns when the chosen price change is outside what the data has seen.
+	measure 'Range check' =
+			VAR lowest = [Lowest price change seen]
+			VAR highest = [Highest price change seen]
+			VAR limits = FORMAT ( lowest, "0%" ) & " to " & FORMAT ( highest, "+0%;-0%;0%" )
+			VAR outside = [Chosen price change] < lowest || [Chosen price change] > highest
+			RETURN
+			    IF (
+			        outside,
+			        "WARNING: outside the price changes seen in the data (" & limits & "). Treat this as a guess.",
+			        "Within the price changes seen in the data (" & limits & ")."
+			    )
+		displayFolder: 6 Text and table
+		lineageTag: 8df7a5d5-4d61-477f-83df-a0a9486aad60
+
+	/// The elasticity in use, with its interval.
+	measure 'Elasticity text' = "Elasticity " & FORMAT ( [Elasticity used], "0.00" ) & " (95% interval " & FORMAT ( [Elasticity low], "0.00" ) & " to " & FORMAT ( [Elasticity high], "0.00" ) & ")"
+		displayFolder: 6 Text and table
+		lineageTag: 9b45b4cb-bff0-4a94-a2a2-ec8f10c49a5b
+
+	/// Dollar effect of each step. Leaves out the two yearly totals, so the steps add up to the change in sales.
+	measure Effect = CALCULATE ( SUM ( 'Sales Bridge'[Amount] ), 'Sales Bridge'[Kind] = "Effect" )
+		formatString: $#,0;-$#,0;$0
+		displayFolder: 7 Sales bridge
+		lineageTag: 25be1064-7f04-451e-8114-c1e3e26d6f4b
+
+	/// Sales dollars in the first of the two years.
+	measure 'Sales, earlier year' = CALCULATE ( SUM ( 'Sales Bridge'[Amount] ), 'Sales Bridge'[Step] = "Earlier year", ALL ( 'Sales Bridge'[Order] ) )
+		formatString: $#,0
+		displayFolder: 7 Sales bridge
+		lineageTag: 74a09673-ae06-4f8a-821a-14aa76c111bd
+
+	/// Sales dollars in the second year.
+	measure 'Sales, later year' = CALCULATE ( SUM ( 'Sales Bridge'[Amount] ), 'Sales Bridge'[Step] = "Later year", ALL ( 'Sales Bridge'[Order] ) )
+		formatString: $#,0
+		displayFolder: 7 Sales bridge
+		lineageTag: 75d2fdad-9bd1-4c46-8233-4297920efb49
+
+	/// Change in sales dollars between the two years, as a percent.
+	measure 'Yearly change' = DIVIDE ( [Sales, later year], [Sales, earlier year] ) - 1
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: 7 Sales bridge
+		lineageTag: cb084692-4b46-4f00-9442-61e157c1eab8
+
+	column Blank
+		dataType: string
+		isHidden
+		lineageTag: 94cf47aa-c363-4e1f-868e-c1d167dac9a8
+		summarizeBy: none
+		sourceColumn: Blank
+
+		annotation SummarizationSetBy = User
+
+	partition Calculations = m
+		mode: import
+		source = #table(type table [Blank = text], {})
+

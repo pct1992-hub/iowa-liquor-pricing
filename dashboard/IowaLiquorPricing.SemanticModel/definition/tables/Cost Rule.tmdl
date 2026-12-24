@@ -1,0 +1,27 @@
+/// What happens to the state's cost when the price changes.
+table 'Cost Rule'
+	lineageTag: f40278e9-da17-4762-91b7-5d816cd6f520
+
+	column Rule
+		dataType: string
+		lineageTag: 511e73b6-f032-4f75-b8e5-2cdf3899e4e9
+		summarizeBy: none
+		sourceColumn: Rule
+		sortByColumn: Order
+
+		annotation SummarizationSetBy = User
+
+	column Order
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 7825dc40-ff29-4041-ab3d-02ec9afd286a
+		summarizeBy: none
+		sourceColumn: Order
+
+		annotation SummarizationSetBy = User
+
+	partition 'Cost Rule' = m
+		mode: import
+		source = #table(type table [Rule = text, Order = Int64.Type], {{"Cost stays the same", 1}, {"Markup stays at 50%", 2}})
+

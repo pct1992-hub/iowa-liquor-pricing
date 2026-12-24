@@ -1,0 +1,69 @@
+/// The vodkas with enough price changes to show on their own.
+table 'Item Elasticity'
+	lineageTag: d068044b-6adf-4997-add9-4a5d737d7c74
+
+	column 'Item no'
+		dataType: string
+		lineageTag: 31d8f309-afaa-4e73-bb51-db23046b85ad
+		summarizeBy: none
+		sourceColumn: Item no
+
+		annotation SummarizationSetBy = User
+
+	column Elasticity
+		dataType: double
+		formatString: 0.00
+		lineageTag: de2c6937-0b1c-4094-ac79-cf92262b679e
+		summarizeBy: none
+		sourceColumn: Elasticity
+
+		annotation SummarizationSetBy = User
+
+	column Low
+		dataType: double
+		formatString: 0.00
+		lineageTag: e72b6277-9ac5-431f-8f9f-d5ac81c1d181
+		summarizeBy: none
+		sourceColumn: Low
+
+		annotation SummarizationSetBy = User
+
+	column High
+		dataType: double
+		formatString: 0.00
+		lineageTag: 8e235a7c-dfe2-4565-b5dc-cd1395995e39
+		summarizeBy: none
+		sourceColumn: High
+
+		annotation SummarizationSetBy = User
+
+	column 'Largest cut seen'
+		dataType: double
+		formatString: 0%
+		lineageTag: 26639e10-34ac-445e-8ffa-b857a2e5b2af
+		summarizeBy: none
+		sourceColumn: Largest cut seen
+
+		annotation SummarizationSetBy = User
+
+	column 'Largest rise seen'
+		dataType: double
+		formatString: 0%
+		lineageTag: a2eda1e0-7631-4340-b6a3-a03110233b24
+		summarizeBy: none
+		sourceColumn: Largest rise seen
+
+		annotation SummarizationSetBy = User
+
+	partition 'Item Elasticity' = m
+		mode: import
+		source =
+				let
+				    Source = ReadCsv("elasticities.csv"),
+				    Rows = Table.SelectRows(Source, each [level] = "item" and [in_simulator] = "TRUE"),
+				    Picked = Table.SelectColumns(Rows, {"item_no", "elasticity", "elasticity_low", "elasticity_high", "price_change_min", "price_change_max"}),
+				    Renamed = Table.RenameColumns(Picked, {{"item_no", "Item no"}, {"elasticity", "Elasticity"}, {"elasticity_low", "Low"}, {"elasticity_high", "High"}, {"price_change_min", "Largest cut seen"}, {"price_change_max", "Largest rise seen"}}),
+				    Typed = Table.TransformColumnTypes(Renamed, List.Combine({{{"Item no", type text}}, {{"Elasticity", type number}, {"Low", type number}, {"High", type number}, {"Largest cut seen", type number}, {"Largest rise seen", type number}}}), "en-US")
+				in
+				    Typed
+

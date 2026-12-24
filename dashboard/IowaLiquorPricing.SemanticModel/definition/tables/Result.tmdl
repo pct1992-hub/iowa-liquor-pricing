@@ -1,0 +1,27 @@
+/// The rows of the results table on the simulator page.
+table Result
+	lineageTag: c02cad74-5e29-4439-916a-e2943c37f8e8
+
+	column Measure
+		dataType: string
+		lineageTag: 2e87f3cf-485c-47a1-9557-6cf9de17a436
+		summarizeBy: none
+		sourceColumn: Measure
+		sortByColumn: Order
+
+		annotation SummarizationSetBy = User
+
+	column Order
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: aacbac25-83be-4856-8c2e-bd47fca5c210
+		summarizeBy: none
+		sourceColumn: Order
+
+		annotation SummarizationSetBy = User
+
+	partition Result = m
+		mode: import
+		source = #table(type table [Measure = text, Order = Int64.Type], {{"Bottles", 1}, {"Sales dollars", 2}, {"State margin", 3}})
+

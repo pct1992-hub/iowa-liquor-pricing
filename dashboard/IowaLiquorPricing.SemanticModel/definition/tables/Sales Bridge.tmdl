@@ -1,0 +1,76 @@
+/// Yearly change in sales dollars, split into price, volume, mix and products added or dropped.
+table 'Sales Bridge'
+	lineageTag: 69046427-b041-418d-ad2c-0348ff814215
+
+	column 'Spirit group'
+		dataType: string
+		lineageTag: 949f79f4-8050-483b-abfa-ab102ad6d063
+		summarizeBy: none
+		sourceColumn: Spirit group
+
+		annotation SummarizationSetBy = User
+
+	column Years
+		dataType: string
+		lineageTag: 107428ba-3ba9-4d92-b904-a8ad5141eaeb
+		summarizeBy: none
+		sourceColumn: Years
+
+		annotation SummarizationSetBy = User
+
+	column Step
+		dataType: string
+		lineageTag: 997f8807-5b57-4b8a-9354-19883e3838e5
+		summarizeBy: none
+		sourceColumn: Step
+		sortByColumn: Order
+
+		annotation SummarizationSetBy = User
+
+	column Order
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 2fc397b3-1887-4518-b8b2-f12a1fc8f142
+		summarizeBy: none
+		sourceColumn: Order
+
+		annotation SummarizationSetBy = User
+
+	column Kind
+		dataType: string
+		isHidden
+		lineageTag: efc613dc-0f34-4040-b94b-26d41bc897b4
+		summarizeBy: none
+		sourceColumn: Kind
+
+		annotation SummarizationSetBy = User
+
+	column Amount
+		dataType: double
+		isHidden
+		formatString: $#,0
+		lineageTag: 454fa06c-710d-4446-a204-7d8933c71c00
+		summarizeBy: none
+		sourceColumn: Amount
+
+		annotation SummarizationSetBy = User
+
+	partition 'Sales Bridge' = m
+		mode: import
+		source =
+				let
+				    Source = ReadCsv("pvm.csv"),
+				    Named = Table.AddColumn(Source, "Spirit group", each Record.Field([whiskey = "Whiskey", vodka = "Vodka", tequila = "Tequila", #"flavored whiskey and liqueur" = "Flavored whiskey"], [spirit_group]), type text),
+				    Years = Table.AddColumn(Named, "Years", each [year_from] & " to " & [year_to], type text),
+				    Picked = Table.RemoveColumns(Years, {"spirit_group", "year_from", "year_to"}),
+				    Long = Table.UnpivotOtherColumns(Picked, {"Spirit group", "Years"}, "Column", "Amount"),
+				    Lookup = [dollars_from = {"Earlier year", 0, "Total"}, price_effect = {"Price", 1, "Effect"}, volume_effect = {"Volume", 2, "Effect"}, mix_effect = {"Mix", 3, "Effect"}, turnover_effect = {"Products added or dropped", 4, "Effect"}, dollars_to = {"Later year", 5, "Total"}],
+				    Step = Table.AddColumn(Long, "Step", each Record.Field(Lookup, [Column]){0}, type text),
+				    Order = Table.AddColumn(Step, "Order", each Record.Field(Lookup, [Column]){1}, Int64.Type),
+				    Kind = Table.AddColumn(Order, "Kind", each Record.Field(Lookup, [Column]){2}, type text),
+				    Clean = Table.RemoveColumns(Kind, {"Column"}),
+				    Typed = Table.TransformColumnTypes(Clean, {{"Amount", type number}}, "en-US")
+				in
+				    Typed
+

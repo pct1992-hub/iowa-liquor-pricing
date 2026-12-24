@@ -1,0 +1,44 @@
+/// The product picker: all vodka, or one of the vodkas with its own elasticity. A blank item number means all vodka.
+table 'Product Choice'
+	lineageTag: c03603fe-be53-4d06-a910-a9880d5349ac
+
+	column Product
+		dataType: string
+		lineageTag: 73a04df8-ceca-44fb-9a35-b323e69e54b3
+		summarizeBy: none
+		sourceColumn: Product
+		sortByColumn: Order
+
+		annotation SummarizationSetBy = User
+
+	column 'Item no'
+		dataType: string
+		lineageTag: a48fffa0-fc96-4ac7-94ea-06f47eb91942
+		summarizeBy: none
+		sourceColumn: Item no
+
+		annotation SummarizationSetBy = User
+
+	column Order
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 1affb495-478d-4ed3-8a8b-217f069c0306
+		summarizeBy: none
+		sourceColumn: Order
+
+		annotation SummarizationSetBy = User
+
+	partition 'Product Choice' = m
+		mode: import
+		source =
+				let
+				    Vodka = Table.SelectRows(Baseline, each List.Contains(#"Item Elasticity"[Item no], [Item no])),
+				    Sorted = Table.Sort(Vodka, {{"Item name", Order.Ascending}}),
+				    Named = Table.SelectColumns(Table.RenameColumns(Sorted, {{"Item name", "Product"}}), {"Product", "Item no"}),
+				    Whole = #table(type table [Product = text, #"Item no" = text], {{"All vodka", null}}),
+				    Both = Table.Combine({Whole, Named}),
+				    Ordered = Table.AddIndexColumn(Both, "Order", 0, 1, Int64.Type)
+				in
+				    Ordered
+

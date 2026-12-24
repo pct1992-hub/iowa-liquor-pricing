@@ -1,0 +1,217 @@
+---
+title: "Iowa liquor sales: price elasticity"
+subtitle: "Step 2. How stores' orders respond to price, January 2023 to October 2025"
+author: "Peter Thompson"
+date: today
+---
+
+```{r}
+#| label: setup
+library(dplyr)
+library(readr)
+library(tidyr)
+library(ggplot2)
+library(knitr)
+
+el     <- read_csv("data/processed/elasticities.csv", show_col_types = FALSE,
+                   col_types = cols(item_no = col_character()))
+checks <- readRDS("data/processed/checks.rds")
+ints   <- readRDS("data/processed/intervals.rds")
+base   <- read_csv("data/processed/baseline.csv", show_col_types = FALSE,
+                   col_types = cols(item_no = col_character()))
+
+num <- function(x) format(round(x), big.mark = ",", trim = TRUE)
+pct <- function(x, d = 1) paste0(formatC(100 * x, format = "f", digits = d), "%")
+two <- function(x) formatC(x, format = "f", digits = 2)
+rng <- function(lo, hi) paste(two(lo), "to", two(hi))
+
+blue <- "#257de0"; gray <- "#8a8f98"
+theme_set(theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.y = element_blank(),
+        plot.title.position = "plot"))
+
+labels <- c(vodka = "Vodka", whiskey = "Whiskey", tequila = "Tequila",
+            "flavored whiskey and liqueur" = "Flavored whiskey and liqueur")
+grp   <- el |> filter(level == "group") |> mutate(name = labels[spirit_group])
+items <- el |> filter(level == "item")
+v     <- grp |> filter(spirit_group == "vodka")
+vv    <- as_tibble(checks$versions) |> filter(group == "vodka")
+hold  <- as_tibble(checks$holdout) |> filter(moved, model == "planned")
+hv    <- hold |> filter(group == "vodka")
+fe    <- as_tibble(checks$fixed)
+sup   <- as_tibble(checks$suppliers) |> filter(group == "vodka")
+bm    <- as_tibble(ints$by_method) |> filter(group == "vodka", version == "planned")
+bm_i  <- filter(bm, method == "items"); bm_s <- filter(bm, method == "suppliers")
+drop_ <- as_tibble(checks$dropped)
+```
+
+## Summary
+
+**Only vodka gives an elasticity worth using: `r two(v$elasticity)`, with a 95% interval of `r rng(v$elasticity_low, v$elasticity_high)`.** A lasting 10% price rise goes with roughly `r pct(1 - 1.1^v$elasticity, 0)` fewer bottles ordered.
+
+- **Vodka holds up.** The estimate stays between `r two(min(vv$lasting))` and `r two(max(vv$lasting))` across `r nrow(vv)` combinations of data and model. Leaving out any one of the main suppliers keeps it between `r two(min(sup$lasting))` and `r two(max(sup$lasting))`. It also improves predictions for products whose price moved.
+- **It is imprecise.** Vodka buyers respond to price, but the size of the response is uncertain. The interval includes -1, the point where a price rise leaves sales dollars unchanged. So this data cannot say whether raising vodka prices would lift or lower sales dollars.
+- **Whiskey, tequila and flavored whiskey do not hold up.** Their estimates change size or sign with small modeling choices, and knowing the price does not improve predictions. This does not mean buyers ignore price. It means this data cannot measure the response.
+- **The simulator should therefore cover vodka only.** The other groups' numbers are published here, but marked as not for use.
+
+These are orders by stores, not purchases by shoppers.
+
+## Results
+
+```{r}
+#| label: group-table
+grp |>
+  arrange(desc(in_simulator), spirit_group) |>
+  transmute(Group = name, Elasticity = two(elasticity),
+            `95% interval` = rng(elasticity_low, elasticity_high),
+            Products = num(n_items), `Price changes over 2%` = num(n_price_changes),
+            `Enough evidence` = if_else(is_reliable, "Yes", "No"),
+            `Passes the checks` = if_else(in_simulator, "Yes", "No")) |>
+  kable(align = "lrrrrll")
+```
+
+*Effect of a lasting price change, averaged over products by sales. "Enough evidence" is the rule fixed in the modeling plan before any results. "Passes the checks" is explained below.*
+
+## How the model works
+
+```
+log(bottles) ~ price, relative to the product's own average
+             + price next month and in the last two months
+             + month effects
+             + (each product's own sales level and own elasticity)
+```
+
+- **One row per product per month, statewide.** Every store pays the same price, so splitting by store would add rows without adding price information.
+- **Partial pooling.** Each product gets its own elasticity, pulled toward its group's average. The less evidence it has, the harder the pull.
+- **Neighboring months.** Stores stock up when a price drops, then order less. Adding up the months around a change gives its lasting effect instead of the spike.
+- **Month effects** absorb seasons and statewide trends.
+- **Bootstrap.** The model is refitted `r num(max(grp$n_boot))` times each on resampled products, resampled suppliers and resampled blocks of three months. The widest interval is published.
+
+```{r}
+#| label: fig-pooling
+#| fig-cap: "Vodka products with at least one price change of more than 2%. Estimates beyond plus or minus 10 are drawn at the edge."
+#| fig-height: 4.6
+#| fig-alt: "Scatter plot of each vodka product's own estimate against its partially pooled estimate. Own estimates are spread widely, while pooled estimates sit much closer to the group average."
+pool <- items |>
+  filter(spirit_group == "vodka", !is.na(elasticity_unpooled)) |>
+  mutate(own = pmax(-10, pmin(10, elasticity_unpooled)),
+         kind = if_else(is_reliable, "3 or more price changes, 24+ months", "Less evidence"))
+ggplot(pool |> arrange(is_reliable), aes(own, elasticity, color = kind)) +
+  geom_hline(yintercept = v$elasticity, color = gray, linewidth = .4) +
+  geom_abline(slope = 1, linetype = "dashed", color = gray, linewidth = .4) +
+  geom_point(size = 2.4, alpha = .8) +
+  annotate("text", x = 10, y = v$elasticity, label = "Group average", hjust = 1,
+           vjust = 1.7, size = 3.4, color = "#4a4f57") +
+  scale_color_manual(values = c("3 or more price changes, 24+ months" = blue,
+                                "Less evidence" = gray), name = NULL) +
+  coord_cartesian(xlim = c(-10, 10), ylim = c(-8, 4)) +
+  labs(title = "Pooling reins in estimates that rest on little evidence",
+       x = "Product's own estimate, no pooling", y = "Partially pooled estimate") +
+  theme(legend.position = "top", legend.justification = "left")
+```
+
+**How to read it.** Points on the dashed line were left alone by pooling. Points near the solid line were pulled to the group average.
+
+## Does it hold up?
+
+```{r}
+#| label: fig-versions
+#| fig-cap: "Blue: published estimate and 95% interval. Gray: the same estimate under each check."
+#| fig-height: 3.8
+#| fig-alt: "Dot and interval chart by group. Vodka's checks cluster tightly below minus one. The other groups' checks spread across zero."
+ver <- as_tibble(checks$versions) |> mutate(name = labels[group])
+ord <- rev(unname(labels))
+ggplot(grp, aes(y = factor(name, ord))) +
+  geom_vline(xintercept = 0, color = "#4a4f57", linewidth = .4) +
+  geom_point(data = ver, aes(x = lasting), color = gray, size = 2, alpha = .7,
+             position = position_nudge(y = -.22)) +
+  geom_linerange(aes(xmin = elasticity_low, xmax = elasticity_high), color = blue, linewidth = .9) +
+  geom_point(aes(x = elasticity), color = blue, size = 3.2) +
+  labs(title = "Vodka is the only group with a stable answer",
+       x = "Elasticity of a lasting price change", y = NULL)
+```
+
+```{r}
+#| label: versions-table
+names_ <- c(main = "Published data", steady_stores = "Stores active throughout only",
+            no_top_20_buyers = "Without the 20 largest buyers",
+            no_look_alikes = "Without look-alike orders",
+            no_price_jumps = "Without products that moved over 60%",
+            no_minis = "Without miniatures", five_lines_plus = "Months with 5+ invoice lines only",
+            no_launch_or_exit = "Without launch and exit months")
+as_tibble(checks$versions) |>
+  transmute(Version = names_[data], group = labels[group],
+            Model = if_else(model == "planned", "Published", "With product trends"),
+            lasting = two(lasting)) |>
+  pivot_wider(names_from = group, values_from = lasting) |>
+  relocate(Vodka, .after = Model) |>
+  arrange(Model) |>
+  kable(align = "llrrrr")
+```
+
+**Prediction test.** I fitted the model without the last six months, then predicted them for products whose price had moved. Both models are scored on differences between products, because neither can know a future month's overall level.
+
+```{r}
+#| label: holdout
+hold |>
+  transmute(Group = labels[group], `Product-months` = rows,
+            `Error with price` = sprintf("%.3f", with_price),
+            `Error without price` = sprintf("%.3f", no_price),
+            `Price helps` = if_else(with_price < no_price, "Yes", "No")) |>
+  arrange(desc(`Price helps`)) |>
+  kable(align = "lrrrl")
+```
+
+*Error is the root mean squared error of log bottles. Lower is better.*
+
+**Other checks.**
+
+- **One supplier's influence.** Phillips, listed as the supplier of most UV vodka, has `r pct(sup$share[sup$without == "PHILLIPS BEVERAGE"], 0)` of vodka's price variation but a small share of sales. Without it the estimate is `r two(sup$lasting[sup$without == "PHILLIPS BEVERAGE"])`.
+- **Suppliers move prices together.** Resampling single products gives a vodka interval of `r rng(bm_i$low, bm_i$high)`. Resampling whole suppliers gives `r rng(bm_s$low, bm_s$high)`, which is more honest because one supplier's products are not independent evidence.
+- **No pooling.** A plain fixed-effects regression gives vodka `r two(fe$estimate[fe$group == "vodka"])` (standard error `r two(fe$se[fe$group == "vodka"])`), against the published `r two(v$elasticity)`. The two differ partly because the published figure weights products by sales.
+- **Month-to-month correlation.** Allowing for it gives vodka `r two(checks$ar$lasting[checks$ar$group == "vodka"])`.
+
+## Why the other groups fail
+
+- **Few price changes.** Most products change price once or never, so there is little to learn from.
+- **Changes are small.** Many are rises of a few percent, while monthly orders for a typical product swing far more than that.
+- **Timing.** A product that is growing or being cleared out can change price for the same reason its sales change. Adding product trends moves these three estimates by `r two(min(abs(with(pivot_wider(filter(ver, data == "main", group != "vodka") |> select(group, model, lasting), names_from = model, values_from = lasting), trend - planned))))` or more, but vodka's by only `r two(abs(diff(vv$lasting[vv$data == "main"])))`.
+
+A positive elasticity would mean that raising the price sells more bottles. I read those results as a sign of the problems above, not as a finding. Flavored whiskey shows why the interval alone is not enough: it lies entirely above zero, yet the estimate turns negative in two of the checks and does not help predict later months.
+
+## Individual products
+
+`r sum(items$is_reliable)` products have enough price changes to be shown on their own, and `r sum(items$in_simulator)` of them are vodkas that the simulator can offer. They are a small part of vodka sales, so category scenarios should use the group figure.
+
+```{r}
+#| label: item-table
+items |>
+  filter(in_simulator) |>
+  left_join(select(base, item_no, item_name, sales_dollars), by = "item_no") |>
+  arrange(desc(sales_dollars)) |>
+  slice_head(n = 12) |>
+  transmute(Product = item_name, Elasticity = two(elasticity),
+            `95% interval` = rng(elasticity_low, elasticity_high),
+            `Own estimate` = two(elasticity_unpooled), `Price changes` = n_price_changes) |>
+  kable(align = "lrrrr", caption = "The 12 largest by sales, November 2024 to October 2025")
+```
+
+## Changes from the approved plan
+
+1. **The active-store term is gone.** The store count is the same for every product in a month, so the month effects already absorb it. The steady-store check covers openings and closings instead.
+2. **Twelve products were trimmed.** Their recorded pack or bottle size changed in the same month as the price, so the "price change" was really a change of unit. Only the stretch with the most sales is used.
+3. **A second gate was added after seeing results.** The planned rule counted only the amount of evidence, and all four groups pass it. A group now also needs to improve held-out predictions, and to keep one sign across every check. This rule was chosen with the results in view, so all four estimates remain in the table above.
+4. **Supplier resampling was added.** The plan had two bootstrap methods. This third one gives wider intervals, and the widest is published.
+5. **A version with product trends was added** as a check.
+
+## Limitations
+
+- **Orders, not consumption.** Stores buy from the state and hold stock. Their response to price can differ from their customers' response.
+- **Price changes are not random.** If suppliers cut prices when they expect demand, the model credits the cut with sales that were coming anyway. Nothing here fully removes that.
+- **The intervals cover sampling only.** They do not cover a wrong model.
+- **No competitor prices.** Vodka's figure describes products changing price one at a time. If every vodka rose together, buyers would have fewer cheaper options, and total vodka orders would probably fall by less.
+- **Loyalty is untested.** Whiskey may carry a cultural identity in parts of Iowa. A steady preference would not bias these estimates, because each product is compared with its own usual sales. But loyal buyers may respond less to price, and this data cannot show that.
+- **Months without orders are left out,** because logs cannot use zero. That is `r pct(sum(drop_$no_sales) / sum(drop_$product_months))` of product-months. If a price rise stops orders completely, the model misses it.
+- **The usable months are March 2023 to September 2025,** because each one needs prices for the two months before and the month after.
+- **Range.** 90% of vodka price changes fall between `r pct(v$price_change_p05, 0)` and `r pct(v$price_change_p95, 0)`. Outside that range the simulator is guessing.
+- **November and December 2025 are excluded** because their cents are missing.

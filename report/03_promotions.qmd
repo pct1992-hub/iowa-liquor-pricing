@@ -1,0 +1,127 @@
+---
+title: "Iowa liquor sales: promotion lift"
+subtitle: "Step 3. What happens to orders before, during and after a temporary price cut"
+author: "Peter Thompson"
+date: today
+---
+
+```{r}
+#| label: setup
+library(dplyr)
+library(readr)
+library(ggplot2)
+library(knitr)
+
+pl <- read_csv("data/processed/promo_lift.csv", show_col_types = FALSE)
+x  <- readRDS("data/processed/promotions.rds")
+v  <- filter(pl, spirit_group == "vodka")
+cv <- as_tibble(x$counts) |> filter(spirit_group == "vodka")
+ck <- as_tibble(x$checks)
+pr <- as_tibble(x$profile)
+
+num <- function(z) format(round(z), big.mark = ",", trim = TRUE)
+pct <- function(z, d = 0) paste0(formatC(100 * z, format = "f", digits = d), "%")
+chg <- function(z) { r <- round(100 * z) + 0; ifelse(is.na(z), "", paste0(ifelse(r > 0, "+", ""), sub("^-0$", "0", formatC(r, format = "f", digits = 0)), "%")) }
+rng <- function(lo, hi) ifelse(is.na(lo), "", paste(chg(lo), "to", chg(hi)))
+blue <- "#257de0"; gray <- "#8a8f98"
+theme_set(theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
+        plot.title.position = "plot"))
+labels <- c(vodka = "Vodka", whiskey = "Whiskey", tequila = "Tequila",
+            "flavored whiskey and liqueur" = "Flavored whiskey and liqueur")
+# Sales dollars during a cut, against no cut
+dollars <- function(l) (1 + l) * (1 + v$typical_discount) - 1
+# Check against the state's published lists (R/11_check_promotions.R)
+tp <- as_tibble(readRDS("data/processed/promotion_check.rds")$promos)
+tv <- filter(tp, spirit_group == "vodka")
+n_ok <- sum(tv$checkable & tv$confirmed); n_ck <- sum(tv$checkable)
+stopifnot(n_ok == n_ck)  # the text below says "all"
+```
+
+## Summary
+
+**A temporary vodka price cut, typically `r pct(-v$typical_discount)` off, goes with `r pct(v$lift)` more bottles ordered while it runs** (95% interval `r rng(v$lift_low, v$lift_high)`).
+
+- **There is no clear dip afterwards.** Orders in the next four weeks change by `r chg(v$post_dip)` (`r rng(v$post_dip_low, v$post_dip_high)`). Counting the weeks before and after, the net gain is `r pct(v$net_lift)` (`r rng(v$net_lift_low, v$net_lift_high)`).
+- **Stores rush before the price goes back up.** Orders in the last week of a promotion run at `r sprintf("%.1f", pr$ratio[pr$k == 3])` times the expected level, against `r sprintf("%.1f", pr$ratio[pr$k == 0])` in the first week.
+- **This is close to a one-supplier result.** `r pct(cv$top_supplier_share)` of the promotions are from Phillips, mostly its UV brand. It should not be read as the effect of promotions on vodka in general.
+- **The other groups have too few promotions to judge.**
+- **The state's own lists confirm the promotions I could check.** All `r n_ck` appear on them. The other `r nrow(tv) - n_ck` vodka promotions could not be checked.
+
+## Results
+
+```{r}
+#| label: results
+pl |>
+  arrange(desc(n_promotions)) |>
+  transmute(Group = labels[spirit_group], Promotions = n_promotions,
+            `Typical cut` = chg(typical_discount), `4 weeks before` = chg(pre_change),
+            During = paste0(chg(lift), ifelse(is.na(lift), "", paste0(" (", rng(lift_low, lift_high), ")"))),
+            `4 weeks after` = chg(post_dip),
+            `Net gain` = paste0(chg(net_lift), ifelse(is.na(net_lift), "", paste0(" (", rng(net_lift_low, net_lift_high), ")"))),
+            Reliable = ifelse(is_reliable, "Yes", "No")) |>
+  kable(align = "lrrrlrll")
+```
+
+*Every percentage uses the same base: the bottles expected during the promotion without a cut. "Reliable" needs at least 30 promotions, 10 products and 95% of refits to succeed. I set that rule after counting promotions but before estimating any lift.*
+
+```{r}
+#| label: fig-profile
+#| fig-cap: "One-month vodka promotions. 1.0 is the level expected without a cut. Shaded weeks are on promotion."
+#| fig-height: 3.8
+#| fig-alt: "Column chart of vodka orders by week. Orders are near normal before the cut, rise in the first three weeks, peak in the last week, and return to near normal straight after."
+pr |>
+  mutate(on = k %in% 0:3) |>
+  ggplot(aes(k + 1, ratio, fill = on)) +
+  geom_col(width = .8) +
+  geom_hline(yintercept = 1, color = "#4a4f57", linewidth = .4) +
+  scale_fill_manual(values = c(`TRUE` = blue, `FALSE` = gray), guide = "none") +
+  scale_x_continuous(breaks = c(-3, 1, 4, 8), labels = c("4 weeks\nbefore", "Week 1", "Week 4", "4 weeks\nafter")) +
+  scale_y_continuous(expand = expansion(c(0, .06))) +
+  labs(title = "Orders peak just before the price goes back up", x = NULL,
+       y = "Orders, as a multiple of expected")
+```
+
+**In sales dollars,** `r pct(v$lift)` more bottles at `r pct(-v$typical_discount)` off is about `r chg(dollars(v$lift))` during the promotion. The interval runs from `r chg(dollars(v$lift_low))` to `r chg(dollars(v$lift_high))`, so a gain is likely but not certain.
+
+## How it works
+
+- **What counts as a promotion.** The price falls at least 5% in one month and is back within 2% of the old price within three months. Whiskey, tequila and vodka had `r nrow(x$promos)` between them. Flavored whiskey had none.
+- **Weekly data, lined up with the month.** Prices change on the 1st. Each month is split into days 1 to 7, 8 to 14, 15 to 21 and 22 onward, so no "week" mixes two prices.
+- **What orders would have been.** The model compares each product with its own usual sales, and with vodkas that never had a temporary cut. That comparison removes holidays, seasons and unequal week lengths.
+- **Mixed effects and bootstrap.** Each product has its own response, partially pooled. Intervals come from 1,000 refits on resampled products and 1,000 on resampled three-month blocks. The wider one is published.
+
+## One order changed the answer
+
+The first version showed a `r pct(ck$post_dip[ck$version == "With bulk orders left in"])` gain *after* promotions, which made little sense. Most of it came from one store, which bought 6,305 bottles of Phillips Vodka in December 2023, more than twice the usual statewide total for a month.
+
+I now leave out bulk orders under a fixed rule: one store buying at least 500 bottles of a product and more than a quarter of the state's total that month. The rule applies to every month, promoted or not. It removes `r num(nrow(x$bulk))` store-months across all groups. The elasticities from step 2 barely change under the same rule.
+
+## Were these real promotions?
+
+The sales data does not flag promotions, so I checked mine against the state's monthly Temporary Price Reductions lists. I found lists for 14 of the 34 months: May, July, October and December 2024, and January to October 2025.
+
+- **Vodka:** `r n_ck` of the `r nrow(tv)` promotions could be checked, and all `r n_ok` are on the lists. For `r sum(tv$on_sheet)` of them I had the list for a month when the cut was running, and the size of the cut matches. The other `r sum(tv$checkable & !tv$on_sheet)` appear on the next month's list as returning to regular price.
+- **Not checked:** the other `r nrow(tv) - n_ck`, including every promotion in 2023.
+- **What my rule misses:** cuts renewed for more than three months. The main case is Absolut, about 13% off from July 2024 to July 2025. The lift here describes short, deep cuts, not long ones like that.
+
+## Does it hold up?
+
+```{r}
+#| label: checks
+ck |>
+  transmute(Version = version, Products = products, `Before` = chg(pre_change),
+            During = chg(lift), After = chg(post_dip), `Net gain` = chg(net_lift)) |>
+  kable(align = "lrrrrr")
+```
+
+The lift is steady across versions. "Other suppliers only" rests on five products, so it says little by itself.
+
+## Limitations
+
+- **One supplier.** The result describes how Iowa stores responded to Phillips promotions.
+- **Orders, not shopper purchases.** Stores may still hold promotion stock after four weeks. The end-of-promotion rush suggests some buying ahead. The eight-week version shows no clear dip either, but the data has no stock levels to check.
+- **UV's sizes take turns on promotion.** Some of the lift may come from buyers switching between sizes. Marking those weeks in the model did not change the result.
+- **Other support is invisible.** Displays, advertising and store-level discounts are not in the data. Their effect is counted as part of the price cut.
+- **Lasting cuts are not promotions.** Cuts that did not return within three months are left out here. They feed the elasticity model instead.
+- **The intervals cover sampling only,** not a wrong model.
