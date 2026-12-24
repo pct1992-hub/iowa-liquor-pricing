@@ -12,6 +12,20 @@ Read the [one-page summary](report/one_page_summary.md) for the recommendations.
 
 ![Vodka orders by week before, during and after a one-month price cut. Orders peak in the last week of the cut.](report/images/promotion_weeks.png)
 
+## The dashboard
+
+**Price simulator.** Choose a vodka and a price change to see the estimated effect on bottles, sales dollars and the state's margin, with the 95% range. This example raises the price of a typical vodka by 10%.
+
+![Vodka price simulator set to a 10% price rise: bottles down 10.5%, sales dollars down 1.6%, state margin up 16.3% if the state's cost stays the same.](dashboard/images/price_simulator.png)
+
+**Price, volume and mix.** Vodka sales fell $3.4 million (3.5%) from 2024 to 2025, mostly because stores ordered fewer bottles.
+
+![Breakdown of the change in vodka sales from 2024 to 2025: price down $0.7 million, volume down $2.2 million, mix down $0.8 million, products added or dropped up $0.3 million.](dashboard/images/price_volume_mix.png)
+
+**Method and limits.** How the numbers were estimated, and what they cannot explain.
+
+![Method page with the elasticity and promotion lift for each spirit group, and which ones are reliable enough to use.](dashboard/images/method_and_limits.png)
+
 ## Before you use these numbers
 
 - **These are store orders, not shopper purchases.** Iowa is the wholesaler for all spirits in the state. Stores hold stock, so their orders can differ from what shoppers buy.
