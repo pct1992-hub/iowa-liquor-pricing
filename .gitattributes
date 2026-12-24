@@ -1,0 +1,2 @@
+# Leave the rendered reports out of the GitHub language count
+report/*.html linguist-documentation
